@@ -56,7 +56,7 @@ The full data description is in [`reports/Project_Data_Description.docx`](report
 ├── README.md
 ├── Olympics-Atlhetes-analysis.Rproj
 ├── data/
-│   ├── raw/          original CSV files (athlete_events.csv, noc_regions.csv)
+│   ├── raw/          original CSV files (athlete_events.csv, noc_regions.csv) and the 2018-2024 extension
 │   └── processed/    analysis tables built by the R scripts
 ├── R/                R scripts (added step by step)
 ├── outputs/          figures and tables produced by the analyses
@@ -69,7 +69,28 @@ The full data description is in [`reports/Project_Data_Description.docx`](report
 2. Put `athlete_events.csv` and `noc_regions.csv` in `data/raw/`.
 3. Run the scripts in `R/` in numeric order. Each script reads from `data/` and writes to `data/processed/` or `outputs/`.
 
+## Scripts and processed tables
+
+| Script | What it does |
+| --- | --- |
+| `R/00_setup.R` | Loads packages, sets paths and the survival parameters (follow-up needed to infer an exit) and whether to use the 2018-2024 extension |
+| `R/01_build_extended_data.R` | Downloads Winter 2018 and 2022 and Summer 2020 and 2024 (all sports) from the `olympicAthletes` package and saves them in the Kaggle format as `data/raw/athlete_events_2018_2024.csv` |
+| `R/01b_fix_medals_olympedia.R` | Repairs the missing medals and missing country codes in the 2018-2024 extension using Olympedia's event result pages (about 900 requests, around 20 minutes, cached). Saves `data/raw/athlete_events_2018_2024_fixed.csv`, which `02_make_tables.R` uses automatically |
+| `R/02_make_tables.R` | Combines the Kaggle data with the extension, removes exact duplicate rows and builds the four tables below in `data/processed/` |
+
+| Table | One row per | Used for |
+| --- | --- | --- |
+| `athlete_games.csv` | athlete per Games | Count regression (medals per athlete per Games); includes `noc_group` and `era` |
+| `noc_groups.csv` | NOC lineage | Ranking of countries by medals and the Pareto group of each (never-medal, top 30, three bins) |
+| `survival_athletes.csv` | athlete | Kaplan-Meier curves and simple Cox models |
+| `survival_cp.csv` | interval between two appearances of an athlete | Cox model with medals that update over time |
+| `noc_games_summer.csv` | NOC per Summer Games | Time series (ARIMA and dynamic regression) |
+
+**Survival design.** An athlete's career starts at their first Games year. A last appearance counts as an exit only if it was at least 8 years before the last observed year (2016, or 2024 with the extension); otherwise the athlete is right-censored. An exit is dated 4 years after the last appearance, one Olympic cycle later. Both settings are in `R/00_setup.R`.
+
+**Time series table.** Art competitions (held until 1948) are excluded because the IOC does not count their medals. Each team medal counts once.
+
 ## Data sources and credits
 
 - Kaggle dataset *120 Years of Olympic History: Athletes and Results* (athlete data originally scraped from sports-reference.com).
-- Optional extension to Tokyo 2020 and Paris 2024 and all sports, using the `olympicAthletes` R package (CC BY 4.0), which combines the rgriff23 dataset with data from [Olympedia](https://www.olympedia.org). Run `citation("olympicAthletes")` for the full citation.
+- Extension to Winter 2018 and 2022 and Summer 2020 and 2024 (all sports), using the `olympicAthletes` R package (CC BY 4.0), which combines the rgriff23 dataset with data from [Olympedia](https://www.olympedia.org). Run `citation("olympicAthletes")` for the full citation. Set `include_extension <- FALSE` in `R/00_setup.R` to use the Kaggle data only. Height and weight are mostly missing for Paris 2024 (about 34% and 29% complete). **Medal records for 2018-2024 are incomplete** (only about 75% of events have medal rows; for example USA 2020 shows 96 medals instead of 113), so medals from these editions should not be used for medal counts.

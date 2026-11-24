@@ -10,3 +10,6 @@
 
 # Editors
 .vscode/
+
+# Olympedia page cache (re-created by R/01b_fix_medals_olympedia.R)
+data/raw/olympedia_cache/
