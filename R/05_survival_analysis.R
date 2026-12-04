@@ -101,6 +101,28 @@ censoring <- surv %>%
             .groups = "drop")
 censoring
 
+# Athletes who skip a Games and come back later. The career clock keeps running
+# through a skipped Games: an athlete at 2004, 2008 and 2016 (skipping 2012) has
+# an exit dated 2020, so time = 2020 - 2004 = 16 years, not "3 Games". The time
+# axis is calendar years since debut, so a skipped Games counts as time survived:
+# the athlete had not left, since they came back. Only Games actually held in the
+# athlete's season(s) count as skips, so cancelled wartime Games are not skips.
+held <- distinct(games, Season, Year)
+skips <- games %>%
+  filter(ID %in% surv$ID) %>%
+  group_by(ID, Season) %>%
+  summarise(first = min(Year), last = max(Year), attended = n_distinct(Year),
+            .groups = "drop") %>%
+  inner_join(held, by = "Season", relationship = "many-to-many") %>%
+  filter(Year >= first, Year <= last) %>%
+  group_by(ID, Season, attended) %>%
+  summarise(held = n(), .groups = "drop") %>%
+  group_by(ID) %>%
+  summarise(games = sum(attended), skipped = sum(held - attended), .groups = "drop")
+n_multi <- sum(skips$games > 1)
+n_skip  <- sum(skips$skipped > 0)
+table(pmin(skips$skipped, 3))
+
 # Complete cases used for every Cox model, so the LRTs compare models on the same rows
 surv_cc <- surv %>% filter(!is.na(debut_age))
 nrow(surv_cc)
@@ -184,6 +206,27 @@ hr.tab <- data.frame(term  = names(b),
                      row.names = NULL)
 hr.tab
 
+# Same model stratified by debut sport: each sport gets its own baseline hazard
+# instead of 46 sport coefficients. Sport had by far the largest PH violation in
+# cox.zph (section 5), which stratifying handles, and the R summary output
+# becomes short enough to show on a slide.
+fit.cox.strat <- coxph(Surv(time, status) ~ gold * sex + silver + bronze + debut_age +
+                         debut_season + debut_era + strata(debut_sport),
+                       data = surv_cc)
+summary(fit.cox.strat)
+fit.cox.strat.nomedal <- update(fit.cox.strat, . ~ . - gold - silver - bronze - gold:sex)
+lrt.medal.strat <- anova(fit.cox.strat.nomedal, fit.cox.strat)
+lrt.medal.strat
+
+# Raw R summary output for the slides (paste in a monospace font)
+options(width = 95)
+writeLines(capture.output(summary(fit.cox)),
+           file.path(path_surv, "cox_summary_full.txt"))
+writeLines(capture.output(summary(fit.cox.strat)),
+           file.path(path_surv, "cox_summary_strat_sport.txt"))
+writeLines(capture.output(print(lrt.medal.strat)),
+           file.path(path_surv, "cox_lrt_medals_strat_sport.txt"))
+
 
 #####
 ## 5. Checking the proportional hazards assumption (Schoenfeld residuals)
@@ -224,6 +267,17 @@ c.diff.se <- sqrt(cindex$var[1, 1] + cindex$var[2, 2] - 2 * cindex$var[1, 2])
 c.diff.p  <- 2 * pnorm(-abs(c.diff / c.diff.se))
 c(diff = c.diff, se = c.diff.se, p = c.diff.p)
 
+# Same for the sport-stratified models (concordance is computed within sports)
+fit.train.strat      <- update(fit.cox.strat, data = train)
+fit.train.strat.nomd <- update(fit.cox.strat.nomedal, data = train)
+cindex.strat <- concordance(fit.train.strat, fit.train.strat.nomd, newdata = test)
+cindex.strat
+cs.est  <- cindex.strat$concordance
+cs.se   <- sqrt(diag(cindex.strat$var))
+cs.diff <- cs.est[1] - cs.est[2]
+cs.diff.se <- sqrt(cindex.strat$var[1, 1] + cindex.strat$var[2, 2] - 2 * cindex.strat$var[1, 2])
+cs.diff.p  <- 2 * pnorm(-abs(cs.diff / cs.diff.se))
+
 
 #####
 ## 7. Graphics for the slides (PNG, 16:9)
@@ -231,6 +285,14 @@ c(diff = c.diff, se = c.diff.se, p = c.diff.p)
 
 # "p = 0.012" or "p < 0.0001" for plot subtitles
 p_text <- function(p) ifelse(p < 1e-4, "p < 0.0001", sprintf("p = %.3g", p))
+
+# Log-rank result as a label for the Kaplan-Meier plots
+lr_text <- function(lr) {
+  sprintf("Log-rank test
+Chi-square = %.1f, df = %d
+%s",
+          lr$chisq, length(lr$n) - 1, p_text(lr$pvalue))
+}
 
 src_caption <- paste0("Data: Kaggle 120 Years of Olympic History (1896-2016) + Olympedia (2018-", last_obs_year,
                       "). Exit = no return within ", followup_years, " years; otherwise censored.")
@@ -249,8 +311,24 @@ pal_medal <- pal_3[c(1, 3, 2)]
 p2 <- plot_km(fit.km.medal,
               title = "Debut medalists stay in the Olympics longer",
               subtitle = "Kaplan-Meier estimate by medal won at the first Games",
-              caption = src_caption, colors = pal_medal)
+              caption = src_caption, colors = pal_medal,
+              annotation = lr_text(logrank.medal))
 save_slide(p2, file.path(path_surv, "fig2_km_debut_medal.png"))
+
+# 7b'. The single Kaplan-Meier slide: overall curve + curves by debut medal
+#      with the log-rank test on the plot
+p0a <- plot_km(fit.km, title = "All athletes",
+               subtitle = paste0(round(100 * (1 - summary(fit.km, times = 4)$surv)),
+                                 "% never return after their debut Games"))
+# show the one-line legend on the left panel too, so both plot areas line up
+p0a[[1]] <- p0a[[1]] + theme(legend.position = "top")
+p0b <- plot_km(fit.km.medal, title = "By medal at the debut Games",
+               subtitle = "Medalists are more likely to come back",
+               colors = pal_medal, annotation = lr_text(logrank.medal))
+p0 <- wrap_elements(p0a) + wrap_elements(p0b) +
+  plot_annotation(title = "Kaplan-Meier: time from Olympic debut to exit",
+                  caption = src_caption, theme = theme_slides())
+save_slide(p0, file.path(path_surv, "fig0_km_slide.png"), width = 14, height = 6.5)
 
 # 7c. By debut medal, women and men side by side
 p3a <- plot_km(fit.km.medal.F, title = "Women", colors = pal_medal)
@@ -506,6 +584,52 @@ c_tab <- data.frame(Model = c("Full (with debut medals)", "Without debut medal t
                     SE = round(c(c.se, c.diff.se), 4),
                     p = c("", "", fmt_p(c.diff.p)), check.names = FALSE)
 
+# Sport-stratified model (the one for the slides)
+st <- summary(fit.cox.strat)
+bs <- coef(fit.cox.strat)
+Vs <- vcov(fit.cox.strat)
+gold_s_F <- exp(bs["gold"])
+gold_s_M <- exp(bs["gold"] + bs["gold:sexM"])
+strat_tab <- data.frame(
+  Quantity = c("Gold HR per debut gold, women", "Gold HR per debut gold, men",
+               "Gold x sex interaction (Wald p)", "LRT medal terms (4 df)",
+               "LRT vs intercept-only", "Concordance (training, within sport)",
+               "Harrell's C held-out, with medals (within sport)",
+               "Harrell's C held-out, without medals (within sport)",
+               "Held-out difference"),
+  Value = c(sprintf("%.3f", gold_s_F), sprintf("%.3f", gold_s_M),
+            fmt_p(st$coefficients["gold:sexM", "Pr(>|z|)"]),
+            sprintf("Chi-sq = %.1f, %s", lrt.medal.strat$Chisq[2], p_text(lrt.medal.strat$`Pr(>|Chi|)`[2])),
+            sprintf("Chi-sq = %.1f on %d df, %s", st$logtest["test"], st$logtest["df"], p_text(st$logtest["pvalue"])),
+            sprintf("%.3f (SE %.3f)", st$concordance[1], st$concordance[2]),
+            sprintf("%.4f (SE %.4f)", cs.est[1], cs.se[1]),
+            sprintf("%.4f (SE %.4f)", cs.est[2], cs.se[2]),
+            sprintf("%.4f (SE %.4f), %s", cs.diff, cs.diff.se, p_text(cs.diff.p))))
+
+skip_tab <- data.frame(
+  Quantity = c("Athletes with more than one Games",
+               "... who skipped at least one Games held in their season and came back",
+               "Share of multi-Games athletes",
+               "Share of all athletes"),
+  Value = c(scales::comma(n_multi), scales::comma(n_skip),
+            sprintf("%.1f%%", 100 * n_skip / n_multi),
+            sprintf("%.1f%%", 100 * n_skip / nrow(surv))))
+
+hr_s <- function(v) sprintf("%.2f", exp(bs[[v]]))
+takeaways <- c(
+  sprintf("1. **Most Olympic careers are one Games long.** %.0f%% of athletes never return after their debut; %.0f%% are still competing 8 years later.",
+          100 * (1 - summary(fit.km, times = 4)$surv), 100 * summary(fit.km, times = 8)$surv),
+  sprintf("2. **Debut medals go with longer careers.** Each medal at the debut Games lowers the hazard of leaving by about 15%% (HR: gold %.2f for women and %.2f for men, silver %s, bronze %s), holding sport, age, era and season fixed. The medal terms are jointly significant (LRT Chi-sq = %.0f, 4 df, %s).",
+          gold_s_F, gold_s_M, hr_s("silver"), hr_s("bronze"), lrt.medal.strat$Chisq[2], p_text(lrt.medal.strat$`Pr(>|Chi|)`[2])),
+  sprintf("3. **A debut gold means the same for women and men** (gold x sex interaction p = %.2f). The raw Kaplan-Meier gap between women and men (S(4) %.2f vs %.2f) mostly disappears after adjustment (men vs women HR %s), because women debuted more recently and younger.",
+          st$coefficients["gold:sexM", "Pr(>|z|)"], at_tab$`S(4)`[at_tab$Group == "Women"], at_tab$`S(4)`[at_tab$Group == "Men"], hr_s("sexM")),
+  sprintf("4. **Era, age and sport matter more than medals.** Debuting before 1952 or in 1952-1988 raises the hazard %sx and %sx compared with 1992-2024, and each extra year of debut age about %.0f%%. Sports differ a lot (backup figure fig6).",
+          hr_s("debut_era1896-1948"), hr_s("debut_era1952-1988"), 100 * (exp(bs[["debut_age"]]) - 1)),
+  sprintf("5. **Medals add little predictive power.** Held-out Harrell's C is %.3f with medals vs %.3f without (plan model); the gain of %.3f is significant but small.",
+          c.est[1], c.est[2], c.diff),
+  "6. **Caveat.** The endpoint is inferred exit from the Olympics (no return within 8 years), not retirement from sport. A skipped Games counts as time survived."
+)
+
 md <- c(
   "# Survival analysis: Olympic career length and debut medals",
   "",
@@ -520,6 +644,33 @@ md <- c(
   "one row per athlete, medal counts from the debut Games only. Reference levels: women, Athletics, Summer, 1992-2024.",
   paste0("Sports with fewer than ", min_sport_n, " debut athletes are grouped as Other. Ties: Efron (coxph default)."),
   "",
+  "## Slide plan (4 slides)", "",
+  "| Slide | Content | Files |", "|---|---|---|",
+  "| 1. Kaplan-Meier | Overall curve + curves by debut medal, log-rank test on the plot | `fig0_km_slide.png` |",
+  "| 2. Cox model | Model equation (below) + raw R summary: coefficients, z-tests, overall LR/Wald/score tests | `cox_summary_strat_sport.txt` |",
+  "| 3. Performance | Held-out Harrell's C, with vs without debut medals | `fig9_cindex.png` |",
+  "| 4. Takeaways | See Takeaways below | |", "",
+  "Backup if asked: `fig4_cox_forest.png`, `fig5_gold_hr_by_sex.png`, `fig6_sport_hr.png`, `fig7_schoenfeld.png`,",
+  "`fig8_censoring.png`, the unstratified raw output `cox_summary_full.txt` and the medal LRT `cox_lrt_medals_strat_sport.txt`.", "",
+  "## Takeaways", "", takeaways, "",
+  "## Survival setup: what counts as time survived", "",
+  "Time is **calendar years since the debut Games**, not the number of Games attended. A skipped Games counts as time survived:",
+  "the athlete had not left the Olympics, since they came back. Example: an athlete at 2004, 2008 and 2016 (skipping 2012)",
+  paste0("has a last appearance in 2016, which is at least ", followup_years, " years before ", last_obs_year,
+         ", so an exit is inferred and dated ", gap_years, " years later (2020). Time = 2020 - 2004 = **16 years**, status = 1."),
+  "Counting Games instead would give 3 (or 4 including 2012); we do not use that scale.", "",
+  "Only Games actually held in the athlete's season count as skips, so cancelled wartime Games (1916, 1940, 1944) are not skips.",
+  "Athletes in both Summer and Winter Games appear every 2 years after 1994; Summer and Winter in the same year (before 1994) count as one appearance.", "",
+  md_table(skip_tab),
+  "## Cox model equations", "",
+  "Plan model (one row per athlete *i*; medal counts from the debut Games):", "",
+  "$$h_i(t) = h_0(t)\\exp(\\beta_1\\,\\text{gold}_i + \\beta_2\\,\\text{male}_i + \\beta_3\\,\\text{gold}_i \\times \\text{male}_i + \\beta_4\\,\\text{silver}_i + \\beta_5\\,\\text{bronze}_i + \\beta_6\\,\\text{age}_i + \\textstyle\\sum_k \\gamma_k\\,\\text{sport}_{ik} + \\delta\\,\\text{winter}_i + \\eta_1\\,\\text{era}_{1952\\text{-}88,i} + \\eta_2\\,\\text{era}_{1896\\text{-}1948,i})$$", "",
+  "Slide model, stratified by debut sport *s* (each sport has its own baseline hazard, so the 46 sport coefficients drop out):", "",
+  "$$h_{i}(t) = h_{0,s(i)}(t)\\exp(\\beta_1\\,\\text{gold}_i + \\beta_2\\,\\text{male}_i + \\beta_3\\,\\text{gold}_i \\times \\text{male}_i + \\beta_4\\,\\text{silver}_i + \\beta_5\\,\\text{bronze}_i + \\beta_6\\,\\text{age}_i + \\delta\\,\\text{winter}_i + \\eta_1\\,\\text{era}_{1952\\text{-}88,i} + \\eta_2\\,\\text{era}_{1896\\text{-}1948,i})$$", "",
+  "In R: `coxph(Surv(time, status) ~ gold * sex + silver + bronze + debut_age + debut_season + debut_era + strata(debut_sport))`.",
+  "Sport had the largest proportional-hazards violation in `cox.zph` (Chi-sq = 1182 on 46 df), which stratifying handles;",
+  "the other estimates barely change (compare the two raw outputs).", "",
+  "### Sport-stratified model: key results", "", md_table(strat_tab),
   "## Sample", "", md_table(sample_tab),
   "### Missing debut age by era", "", md_table(missing_age_by_era),
   "### Censoring by debut era and season", "", md_table(censoring),
@@ -552,15 +703,19 @@ md <- c(
   md_table(c_tab),
   "## Figures", "",
   "| File | Content |", "|---|---|",
+  "| `fig0_km_slide.png` | **Slide 1:** overall Kaplan-Meier + by debut medal with log-rank test |",
+  "| `cox_summary_strat_sport.txt` | **Slide 2:** raw `summary()` of the sport-stratified Cox model |",
+  "| `cox_summary_full.txt` | Raw `summary()` of the plan model (55 coefficients, backup) |",
+  "| `cox_lrt_medals_strat_sport.txt` | LRT for the medal terms, stratified model |",
   "| `fig1_km_overall.png` | Overall Kaplan-Meier curve with numbers at risk |",
-  "| `fig2_km_debut_medal.png` | Kaplan-Meier by debut medal (none / silver-bronze / gold) |",
+  "| `fig2_km_debut_medal.png` | Kaplan-Meier by debut medal (none / silver-bronze / gold), with log-rank test |",
   "| `fig3_km_debut_medal_by_sex.png` | Same, women and men side by side |",
   "| `fig4_cox_forest.png` | Cox hazard ratios (medal, sex, age, season, era) |",
   "| `fig5_gold_hr_by_sex.png` | Gold hazard ratio by sex with 95% CI |",
   "| `fig6_sport_hr.png` | Cox hazard ratios by debut sport |",
   "| `fig7_schoenfeld.png` | Schoenfeld residual check for key terms |",
   "| `fig8_censoring.png` | Censoring by debut era and season |",
-  "| `fig9_cindex.png` | Held-out Harrell's C, with vs without medals |"
+  "| `fig9_cindex.png` | **Slide 3:** held-out Harrell's C, with vs without medals |"
 )
 writeLines(md, file.path(path_surv, "survival_metrics.md"))
 cat("Saved", file.path(path_surv, "survival_metrics.md"), "\n")

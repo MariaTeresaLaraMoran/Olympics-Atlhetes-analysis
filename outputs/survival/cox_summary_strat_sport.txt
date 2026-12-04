@@ -1,0 +1,36 @@
+Call:
+coxph(formula = Surv(time, status) ~ gold * sex + silver + bronze + 
+    debut_age + debut_season + debut_era + strata(debut_sport), 
+    data = surv_cc)
+
+  n= 142857, number of events= 126477 
+
+                        coef exp(coef)  se(coef)       z Pr(>|z|)    
+gold               -0.156151  0.855430  0.020452  -7.635 2.26e-14 ***
+sexM                0.013587  1.013680  0.007288   1.864   0.0623 .  
+silver             -0.156636  0.855015  0.011264 -13.905  < 2e-16 ***
+bronze             -0.179831  0.835411  0.011157 -16.118  < 2e-16 ***
+debut_age           0.027798  1.028188  0.000580  47.926  < 2e-16 ***
+debut_seasonWinter  0.059640  1.061455  0.060164   0.991   0.3215    
+debut_era1952-1988  0.416376  1.516456  0.006622  62.879  < 2e-16 ***
+debut_era1896-1948  0.500641  1.649779  0.009159  54.659  < 2e-16 ***
+gold:sexM          -0.001769  0.998233  0.023863  -0.074   0.9409    
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+
+                   exp(coef) exp(-coef) lower .95 upper .95
+gold                  0.8554     1.1690    0.8218    0.8904
+sexM                  1.0137     0.9865    0.9993    1.0283
+silver                0.8550     1.1696    0.8363    0.8741
+bronze                0.8354     1.1970    0.8173    0.8539
+debut_age             1.0282     0.9726    1.0270    1.0294
+debut_seasonWinter    1.0615     0.9421    0.9434    1.1943
+debut_era1952-1988    1.5165     0.6594    1.4969    1.5363
+debut_era1896-1948    1.6498     0.6061    1.6204    1.6797
+gold:sexM             0.9982     1.0018    0.9526    1.0460
+
+Concordance= 0.653  (se = 0.002 )
+Likelihood ratio test= 8039  on 9 df,   p=<2e-16
+Wald test            = 8089  on 9 df,   p=<2e-16
+Score (logrank) test = 8161  on 9 df,   p=<2e-16
+

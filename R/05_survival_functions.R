@@ -75,9 +75,10 @@ risk_df <- function(fit, times) {
 # x_max:      last year shown on the x axis
 # show_ci:    draw the 95% confidence band
 # risk_table: add numbers at risk under the curve
+# annotation: optional text in the top-right of the plot (e.g. a log-rank test)
 plot_km <- function(fit, title, subtitle = NULL, caption = NULL,
                     x_max = 28, by = 4, show_ci = TRUE, risk_table = TRUE,
-                    colors = pal_3) {
+                    colors = pal_3, annotation = NULL) {
   df <- km_df(fit)
   df <- df[df$time <= x_max, ]
   df$time_end <- pmin(ifelse(is.na(df$time_end), x_max, df$time_end), x_max)
@@ -102,6 +103,11 @@ plot_km <- function(fit, title, subtitle = NULL, caption = NULL,
     labs(title = title, subtitle = subtitle, caption = if (risk_table) NULL else caption) +
     theme_slides()
   if (length(groups) == 1) p <- p + theme(legend.position = "none")
+  if (!is.null(annotation)) {
+    p <- p + annotate("label", x = x_max, y = 0.97, label = annotation, hjust = 1,
+                      vjust = 1, size = 4.2, color = col_text, fill = "white",
+                      label.padding = unit(0.5, "lines"))
+  }
 
   if (!risk_table) return(p)
 
