@@ -262,7 +262,7 @@ noc_games_summer <- participation_noc %>%
   left_join(medals_noc, by = c("Games", "Year", "NOC")) %>%
   mutate(across(c(medals, gold, silver, bronze), ~ replace_na(.x, 0L))) %>%
   left_join(hosts, by = "Year") %>%
-  mutate(host = as.integer(NOC %in% host_noc),
+  mutate(host = as.integer(!is.na(host_noc) & NOC == host_noc),
          medals_per_athlete = medals / n_athletes) %>%
   left_join(select(noc, NOC, region), by = "NOC") %>%
   select(-host_noc) %>%
