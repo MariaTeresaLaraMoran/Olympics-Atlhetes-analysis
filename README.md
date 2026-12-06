@@ -78,6 +78,9 @@ The full data description is in [`reports/Project_Data_Description.docx`](report
 | `R/01b_fix_medals_olympedia.R` | Repairs the missing medals and missing country codes in the 2018-2024 extension using Olympedia's event result pages (about 900 requests, around 20 minutes, cached). Saves `data/raw/athlete_events_2018_2024_fixed.csv`, which `02_make_tables.R` uses automatically |
 | `R/02_make_tables.R` | Combines the Kaggle data with the extension, removes exact duplicate rows, groups NOCs (never-medal, top 30, Pareto bins, with historical lineages merged) and builds the five tables below in `data/processed/` |
 | `R/04_check_gymnastics.R` | Lists every gymnastics medal of Tokyo 2020 and Paris 2024 (event, medal, country, number of rows) in `reports/` to compare by hand with the official results |
+| `R/05_survival_analysis.R` | Survival analysis from the preliminary plan: Kaplan-Meier curves, Cox model `gold * sex + silver + bronze + debut_age + debut_sport + debut_season + debut_era` (debut-Games medals), LRTs, gold HR by sex, `cox.zph`, held-out Harrell's C. Writes slide PNGs and `survival_metrics.md` to `outputs/survival/` |
+| `R/05_survival_functions.R` | Plot helpers (slide theme, Kaplan-Meier with numbers at risk) used by the two survival scripts |
+| `R/05b_survival_app.R` | Shiny app to explore Kaplan-Meier curves by group, sex and sport and download PNGs at any size: `shiny::runApp("R/05b_survival_app.R")` |
 
 | Table | One row per | Used for |
 | --- | --- | --- |

@@ -1,0 +1,127 @@
+Call:
+coxph(formula = Surv(time, status) ~ gold * sex + silver + bronze + 
+    debut_age + debut_sport + debut_season + debut_era, data = surv_cc)
+
+  n= 142857, number of events= 126477 
+
+                                           coef  exp(coef)   se(coef)       z Pr(>|z|)    
+gold                                 -0.1558369  0.8556988  0.0204384  -7.625 2.45e-14 ***
+sexM                                  0.0116606  1.0117288  0.0072755   1.603 0.108995    
+silver                               -0.1561941  0.8553931  0.0112538 -13.879  < 2e-16 ***
+bronze                               -0.1784557  0.8365611  0.0111444 -16.013  < 2e-16 ***
+debut_age                             0.0283086  1.0287131  0.0005804  48.773  < 2e-16 ***
+debut_sportAlpine Skiing             -0.1333439  0.8751641  0.0637548  -2.092 0.036482 *  
+debut_sportArchery                   -0.0780035  0.9249612  0.0318530  -2.449 0.014331 *  
+debut_sportArt Competitions          -0.5035825  0.6043617  0.0307551 -16.374  < 2e-16 ***
+debut_sportBadminton                 -0.0083370  0.9916976  0.0366099  -0.228 0.819859    
+debut_sportBaseball                   0.3430628  1.4092573  0.0374289   9.166  < 2e-16 ***
+debut_sportBasketball                 0.0602338  1.0620848  0.0190181   3.167 0.001539 ** 
+debut_sportBiathlon                  -0.2920317  0.7467449  0.0681676  -4.284 1.84e-05 ***
+debut_sportBobsleigh                 -0.1731014  0.8410524  0.0659036  -2.627 0.008625 ** 
+debut_sportBoxing                     0.4091507  1.5055386  0.0160411  25.506  < 2e-16 ***
+debut_sportCanoeing                  -0.0345313  0.9660581  0.0192174  -1.797 0.072355 .  
+debut_sportCross Country Skiing      -0.2615622  0.7698480  0.0642757  -4.069 4.71e-05 ***
+debut_sportCurling                   -0.3958696  0.6730945  0.0825654  -4.795 1.63e-06 ***
+debut_sportCycling                    0.1005038  1.1057279  0.0154371   6.511 7.49e-11 ***
+debut_sportDiving                    -0.0306803  0.9697855  0.0284086  -1.080 0.280157    
+debut_sportEquestrianism             -0.5403166  0.5825638  0.0232418 -23.248  < 2e-16 ***
+debut_sportFencing                   -0.4216968  0.6559329  0.0182757 -23.074  < 2e-16 ***
+debut_sportFigure Skating             0.0721251  1.0747898  0.0638146   1.130 0.258380    
+debut_sportFootball                   0.4480478  1.5652535  0.0149767  29.916  < 2e-16 ***
+debut_sportFreestyle Skiing          -0.3529014  0.7026465  0.0745520  -4.734 2.21e-06 ***
+debut_sportGymnastics                 0.1629860  1.1770202  0.0182263   8.942  < 2e-16 ***
+debut_sportHandball                   0.0228605  1.0231238  0.0208639   1.096 0.273213    
+debut_sportHockey                    -0.0915650  0.9125020  0.0182666  -5.013 5.37e-07 ***
+debut_sportIce Hockey                -0.1358896  0.8729390  0.0619689  -2.193 0.028317 *  
+debut_sportJudo                       0.0612466  1.0631611  0.0208756   2.934 0.003347 ** 
+debut_sportLuge                      -0.3150867  0.7297256  0.0711312  -4.430 9.44e-06 ***
+debut_sportModern Pentathlon         -0.1045341  0.9007441  0.0368383  -2.838 0.004545 ** 
+debut_sportNordic Combined           -0.2069920  0.8130261  0.0769075  -2.691 0.007114 ** 
+debut_sportOther                     -0.0948090  0.9095467  0.0254052  -3.732 0.000190 ***
+debut_sportRhythmic Gymnastics        0.8568306  2.3556828  0.0431202  19.871  < 2e-16 ***
+debut_sportRowing                     0.0745364  1.0773845  0.0138078   5.398 6.73e-08 ***
+debut_sportRugby Sevens              -0.5153027  0.5973198  0.0633823  -8.130 4.29e-16 ***
+debut_sportSailing                   -0.2599382  0.7710992  0.0172920 -15.032  < 2e-16 ***
+debut_sportShooting                  -0.5032723  0.6045492  0.0173285 -29.043  < 2e-16 ***
+debut_sportShort Track Speed Skating -0.0436514  0.9572877  0.0782798  -0.558 0.577095    
+debut_sportSki Jumping               -0.1457970  0.8643331  0.0708248  -2.059 0.039536 *  
+debut_sportSnowboarding              -0.3415344  0.7106790  0.0756394  -4.515 6.32e-06 ***
+debut_sportSpeed Skating             -0.2193597  0.8030328  0.0658877  -3.329 0.000871 ***
+debut_sportSwimming                   0.1811201  1.1985591  0.0132956  13.623  < 2e-16 ***
+debut_sportSynchronized Swimming      0.2410313  1.2725608  0.0442744   5.444 5.21e-08 ***
+debut_sportTable Tennis              -0.3706809  0.6902642  0.0387590  -9.564  < 2e-16 ***
+debut_sportTaekwondo                  0.2160541  1.2411696  0.0474381   4.554 5.25e-06 ***
+debut_sportTennis                    -0.1290125  0.8789630  0.0306324  -4.212 2.54e-05 ***
+debut_sportVolleyball                -0.0207725  0.9794418  0.0215068  -0.966 0.334116    
+debut_sportWater Polo                -0.1768032  0.8379447  0.0223417  -7.914 2.50e-15 ***
+debut_sportWeightlifting              0.0333797  1.0339431  0.0206665   1.615 0.106277    
+debut_sportWrestling                 -0.0222204  0.9780247  0.0165422  -1.343 0.179188    
+debut_seasonWinter                    0.0532282  1.0546703  0.0603047   0.883 0.377423    
+debut_era1952-1988                    0.4092929  1.5057528  0.0066087  61.932  < 2e-16 ***
+debut_era1896-1948                    0.4948327  1.6402239  0.0091269  54.217  < 2e-16 ***
+gold:sexM                            -0.0022527  0.9977498  0.0238439  -0.094 0.924730    
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+
+                                     exp(coef) exp(-coef) lower .95 upper .95
+gold                                    0.8557     1.1686    0.8221    0.8907
+sexM                                    1.0117     0.9884    0.9974    1.0263
+silver                                  0.8554     1.1691    0.8367    0.8745
+bronze                                  0.8366     1.1954    0.8185    0.8550
+debut_age                               1.0287     0.9721    1.0275    1.0299
+debut_sportAlpine Skiing                0.8752     1.1426    0.7724    0.9916
+debut_sportArchery                      0.9250     1.0811    0.8690    0.9845
+debut_sportArt Competitions             0.6044     1.6546    0.5690    0.6419
+debut_sportBadminton                    0.9917     1.0084    0.9230    1.0655
+debut_sportBaseball                     1.4093     0.7096    1.3096    1.5165
+debut_sportBasketball                   1.0621     0.9415    1.0232    1.1024
+debut_sportBiathlon                     0.7467     1.3391    0.6534    0.8535
+debut_sportBobsleigh                    0.8411     1.1890    0.7391    0.9570
+debut_sportBoxing                       1.5055     0.6642    1.4589    1.5536
+debut_sportCanoeing                     0.9661     1.0351    0.9303    1.0031
+debut_sportCross Country Skiing         0.7698     1.2990    0.6787    0.8732
+debut_sportCurling                      0.6731     1.4857    0.5725    0.7913
+debut_sportCycling                      1.1057     0.9044    1.0728    1.1397
+debut_sportDiving                       0.9698     1.0312    0.9173    1.0253
+debut_sportEquestrianism                0.5826     1.7166    0.5566    0.6097
+debut_sportFencing                      0.6559     1.5245    0.6329    0.6799
+debut_sportFigure Skating               1.0748     0.9304    0.9484    1.2180
+debut_sportFootball                     1.5653     0.6389    1.5200    1.6119
+debut_sportFreestyle Skiing             0.7026     1.4232    0.6071    0.8132
+debut_sportGymnastics                   1.1770     0.8496    1.1357    1.2198
+debut_sportHandball                     1.0231     0.9774    0.9821    1.0658
+debut_sportHockey                       0.9125     1.0959    0.8804    0.9458
+debut_sportIce Hockey                   0.8729     1.1456    0.7731    0.9857
+debut_sportJudo                         1.0632     0.9406    1.0205    1.1076
+debut_sportLuge                         0.7297     1.3704    0.6348    0.8389
+debut_sportModern Pentathlon            0.9007     1.1102    0.8380    0.9682
+debut_sportNordic Combined              0.8130     1.2300    0.6993    0.9453
+debut_sportOther                        0.9095     1.0994    0.8654    0.9560
+debut_sportRhythmic Gymnastics          2.3557     0.4245    2.1648    2.5634
+debut_sportRowing                       1.0774     0.9282    1.0486    1.1069
+debut_sportRugby Sevens                 0.5973     1.6741    0.5275    0.6763
+debut_sportSailing                      0.7711     1.2968    0.7454    0.7977
+debut_sportShooting                     0.6045     1.6541    0.5844    0.6254
+debut_sportShort Track Speed Skating    0.9573     1.0446    0.8211    1.1160
+debut_sportSki Jumping                  0.8643     1.1570    0.7523    0.9930
+debut_sportSnowboarding                 0.7107     1.4071    0.6128    0.8242
+debut_sportSpeed Skating                0.8030     1.2453    0.7057    0.9137
+debut_sportSwimming                     1.1986     0.8343    1.1677    1.2302
+debut_sportSynchronized Swimming        1.2726     0.7858    1.1668    1.3879
+debut_sportTable Tennis                 0.6903     1.4487    0.6398    0.7447
+debut_sportTaekwondo                    1.2412     0.8057    1.1310    1.3621
+debut_sportTennis                       0.8790     1.1377    0.8277    0.9334
+debut_sportVolleyball                   0.9794     1.0210    0.9390    1.0216
+debut_sportWater Polo                   0.8379     1.1934    0.8020    0.8755
+debut_sportWeightlifting                1.0339     0.9672    0.9929    1.0767
+debut_sportWrestling                    0.9780     1.0225    0.9468    1.0103
+debut_seasonWinter                      1.0547     0.9482    0.9371    1.1870
+debut_era1952-1988                      1.5058     0.6641    1.4864    1.5254
+debut_era1896-1948                      1.6402     0.6097    1.6111    1.6698
+gold:sexM                               0.9977     1.0023    0.9522    1.0455
+
+Concordance= 0.67  (se = 0.001 )
+Likelihood ratio test= 12265  on 55 df,   p=<2e-16
+Wald test            = 12374  on 55 df,   p=<2e-16
+Score (logrank) test = 12527  on 55 df,   p=<2e-16
+
