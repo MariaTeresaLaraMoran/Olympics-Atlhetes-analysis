@@ -1,0 +1,530 @@
+---
+title: "Time series: Olympic medals by region (multiple dynamic regression, log scale)"
+author: "Teresa"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 5, dpi = 120)
+pkgs <- c("dplyr", "readr", "tidyr", "ggplot2", "forecast", "tseries")
+miss <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+if (length(miss)) install.packages(miss)
+suppressPackageStartupMessages({
+  library(dplyr); library(readr); library(tidyr)
+  library(ggplot2); library(forecast)
+})
+
+# Find the project root whether the file is run from the project or from reports/
+root <- if (dir.exists("data/processed")) "." else if (dir.exists("../data/processed")) ".." else
+  stop("Open the project from the .Rproj file (data/processed not found).")
+source(file.path(root, "R", "00_region_colors.R"))   # region_levels and region_colors (ring colors)
+```
+
+## What this file does
+
+Summer medals of each of the six regions (Europe, Russia / USSR, Asia, Africa, Oceania, Americas), one
+observation per Summer Games from 1952 on (19 Games, one every 4 years), following the same steps as the
+multiple dynamic regression of the course. The regions only add the colors and the grouping; the method is the one we
+already use. The count regression (Poisson) is a separate analysis.
+
+Table: `data/processed/region_games_summer.csv` (made by `R/07_make_region_series.R`).
+Nothing is saved to `outputs/` here; we save the plots we keep at the end.
+
+## Model
+
+For each region $r$, $y_t^{(r)}$ is the number of medals of the region at Summer Games $t$ (gold + silver + bronze).
+
+### Initial model
+
+The response is the log of the medals, $\log(y'^{(r)}_t)$, where $y'^{(r)}_t = y^{(r)}_t + 1$ (the 1
+allows for Games with zero medals). For each region the multiple regression is
+
+$$
+\log(y'^{(r)}_t) = \beta_0 + \beta_1\,\text{delegation size}_t + \beta_2\,\text{sports}_t + \beta_3\,\text{host}_t + \beta_4\,\text{boycott}_t + \varepsilon_t,
+\qquad \varepsilon_t \sim N(0, \sigma^2),
+$$
+
+with the errors independent over time.
+
+* delegation size = athletes of the region at the Games (`n_athletes`), sports = different sports entered (`n_sports`),
+  host = 1 if the host country belongs to the region.
+* boycott = 1 for the Games where a boycott or ban removed most of a region's athletes (table in the data chunk),
+  0 otherwise. It keeps those single points from driving the ARIMA part.
+* Delegation size and sports enter as $\log(1 + \text{athletes})$ and $\log(1 + \text{sports})$, so their coefficients read
+  as elasticities. This is a multiple dynamic regression with Gaussian errors on the log scale (the course method); it is not
+  a count likelihood.
+
+### Data
+
+```{r data}
+start_year <- 1952          # every region has athletes from 1952 (Russia / USSR enters in 1952)
+regions <- setdiff(region_levels, "Mixed or Other")
+cols <- region_colors[regions]
+
+rg <- read_csv(file.path(root, "data", "processed", "region_games_summer.csv"), show_col_types = FALSE) %>%
+  filter(Year >= start_year) %>%
+  mutate(region = factor(region, levels = regions)) %>%
+  arrange(region, Year)
+
+# Games where a boycott or ban removed most of a region's athletes (an indicator, not a fitted effect):
+#   Africa 1976 (African boycott), Americas and Asia 1980 (US-led boycott), Europe 1984 (Eastern bloc boycott),
+#   Russia / USSR 1984 (boycott) and 2024 (ban: only neutral athletes competed)
+boycott_tbl <- tribble(
+  ~region,         ~Year, ~boycott,
+  "Africa",         1976,  1L,
+  "Americas",       1980,  1L,
+  "Asia",           1980,  1L,
+  "Europe",         1984,  1L,
+  "Russia / USSR",  1984,  1L,
+  "Russia / USSR",  2024,  1L) %>%
+  mutate(region = factor(region, levels = regions))
+rg <- rg %>%
+  left_join(boycott_tbl, by = c("region", "Year")) %>%
+  mutate(boycott = replace_na(boycott, 0L))
+
+get_region <- function(r) rg %>% filter(region == r) %>% arrange(Year)
+cat("Games per series:", n_distinct(rg$Year), "| years:", min(rg$Year), "to", max(rg$Year), "\n")
+rg %>% group_by(region) %>% summarise(total_medals = sum(medals), mean = mean(medals), max = max(medals))
+```
+
+## Collinearity check (VIF)
+
+Do delegation size and sports carry different information? The check is made on the predictors of the initial model, on
+the log scale, and **within each region**, because that is where the regressions are fitted (pooling the regions hides it).
+Correlation matrix of the predictors, by region, and variance inflation factors (VIF; above about 5 to 10 means strong
+collinearity). A predictor that never changes in a region (host in Africa) is left out.
+
+```{r predictors, fig.width=9, fig.height=6}
+pred_mat <- function(r) {
+  d <- get_region(r)
+  X <- cbind(delegation = log1p(d$n_athletes), sports = log1p(d$n_sports), host = d$host)
+  X[, apply(X, 2, sd) > 0, drop = FALSE]
+}
+
+# correlation matrices, by region
+cor_by_region <- lapply(regions, function(r) round(cor(pred_mat(r)), 2))
+names(cor_by_region) <- regions
+cor_by_region
+
+# heat map of the same matrices
+cor_long <- bind_rows(lapply(regions, function(r) {
+  m <- cor(pred_mat(r))
+  as.data.frame(as.table(m)) %>% mutate(region = r)
+})) %>%
+  mutate(region = factor(region, levels = regions))
+ggplot(cor_long, aes(Var1, Var2, fill = Freq)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.2f", Freq)), size = 3) +
+  scale_fill_gradient2(low = "#0085C7", mid = "white", high = "#DF0024", limits = c(-1, 1), name = "correlation") +
+  facet_wrap(~ region) +
+  labs(x = NULL, y = NULL, title = "Correlation of the predictors, by region") +
+  theme_minimal(base_size = 11) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+
+# VIF, by region
+vif_by_region <- bind_rows(lapply(regions, function(r) {
+  X <- as.data.frame(pred_mat(r))
+  v <- sapply(names(X), function(nm) {
+    1 / (1 - summary(lm(reformulate(setdiff(names(X), nm), response = nm), data = X))$r.squared)
+  })
+  tibble(region = r, predictor = names(v), vif = round(unname(v), 1))
+}))
+vif_by_region
+```
+
+Delegation size and sports are strongly correlated in every region: 0.97 in Russia / USSR, 0.96 in Asia and Oceania,
+0.91 in Africa, 0.84 in Europe and 0.82 in the Americas (with two predictors the VIF is $1/(1-r^2)$: about 17, 13, 13, 6, 3
+and 3). Host is not related to either (correlations below about 0.36). A larger delegation enters
+more sports. With 19 Games the regression cannot separate them, so their coefficients can take opposite signs (a large
+positive one and a negative one that cancel), and a negative coefficient for sports should not be read as "more sports, fewer
+medals". It is a collinearity effect, not a sign that the Gaussian model is wrong.
+
+**Decision: sports is left out of the model.** With correlations of 0.82 to 0.97, sports adds almost no information beyond
+delegation size and makes the coefficients unstable. The model keeps delegation size (the number of athletes), host and
+boycott.
+
+## Final model
+
+Delegation size and sports have a correlation above 0.8 in every region (0.82 to 0.97, VIF up to about 19), so **sports is
+dropped**. The final model is, for each region,
+
+$$
+\log(y'^{(r)}_t) = \beta_0 + \beta_1\,\text{delegation size}_t + \beta_2\,\text{host}_t + \beta_3\,\text{boycott}_t + \varepsilon_t,
+\qquad \varepsilon_t \sim N(0, \sigma^2),
+$$
+
+with the errors independent over time. $\beta_1$ reads as an elasticity: a 1% larger delegation goes with about a $\beta_1$%
+change in medals. The residuals are then checked (Step 3): residuals against fitted values, normal Q-Q plot and the
+Breusch-Godfrey and Ljung-Box tests for serial correlation. What decides whether ARIMA errors are needed is the **serial
+correlation** of the residuals (their ACF), not their normality. If the residuals are uncorrelated, the model above is the
+final model. If not, $\varepsilon_t$ is replaced by an ARIMA error (Step 4):
+
+$$
+\log(y'^{(r)}_t) = \beta_0 + \beta_1\,\text{delegation size}_t + \beta_2\,\text{host}_t + \beta_3\,\text{boycott}_t + \eta_t,
+\qquad \eta_t \sim \text{ARIMA}(p,d,q),
+$$
+
+where $\eta_t$ is the regression error and the ARIMA innovations are white noise, $\varepsilon_t \sim N(0,\sigma^2)$. With
+$d = 1$ the model is fitted on the first differences, $\nabla w_t = w_t - w_{t-1}$, which removes $\beta_0$:
+
+$$
+\nabla \log(y'^{(r)}_t) = \beta_1\,\nabla\text{delegation size}_t + \beta_2\,\nabla\text{host}_t + \beta_3\,\nabla\text{boycott}_t + \eta^{*}_t,
+\qquad \eta^{*}_t \sim \text{ARMA}(p,q).
+$$
+
+In vector form, with $T = 19$ Games (1952, 1956, ..., 2024), the response and the predictors of a region are
+
+$$
+\mathbf{y}^{(r)} = (y_1^{(r)}, y_2^{(r)}, y_3^{(r)}, \ldots, y_T^{(r)})^{\top},
+\qquad
+\mathbf{x}_j = (x_{j1}, x_{j2}, x_{j3}, \ldots, x_{jT})^{\top}, \quad j = 1, \ldots, 3,
+$$
+
+where $\mathbf{x}_1$ is delegation size, $\mathbf{x}_2$ host and $\mathbf{x}_3$ boycott, so that
+
+$$
+\log(y'^{(r)}_t) = \beta_0 + \sum_{j=1}^{3} \beta_j\, x_{jt} + \varepsilon_t, \quad \varepsilon_t \sim N(0,\sigma^2), \qquad t = 1, \ldots, T.
+$$
+
+## Step 1. Plot the series
+
+Any medal (gold + silver + bronze). Open circles mark the Games hosted by a country of the region; dotted
+lines mark the boycotts of 1980 and 1984.
+
+```{r plot_facet, fig.height=7}
+ggplot(rg, aes(Year, medals, color = region)) +
+  geom_vline(xintercept = c(1980, 1984), linetype = 3, color = "grey60") +
+  geom_line(linewidth = 1) +
+  geom_point(size = 1.6) +
+  geom_point(data = filter(rg, host == 1), shape = 1, size = 4.5, stroke = 1.2) +
+  facet_wrap(~ region, ncol = 2, scales = "free_y") +
+  scale_color_manual(values = cols, guide = "none") +
+  labs(x = "Year", y = "Medals (gold + silver + bronze)",
+       title = "Summer Games medals by region, 1952-2024") +
+  theme_minimal(base_size = 12)
+```
+
+```{r plot_overlay}
+p_overlay <- ggplot(rg, aes(Year, medals, color = region)) +
+  geom_vline(xintercept = c(1980, 1984), linetype = 3, color = "grey60") +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 1.6) +
+  geom_point(data = filter(rg, host == 1), shape = 1, size = 4.5, stroke = 1.2) +
+  scale_color_manual(values = cols, name = NULL) +
+  labs(x = "Year", y = "Medals (gold + silver + bronze)",
+       title = "The six regions together") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")      # region names below the Year label
+p_overlay
+```
+
+Save this plot (a transparent PNG for the slides; `outputs/` is in `.gitignore`, so it stays on this computer):
+
+```{r save_overlay}
+dir.create(file.path(root, "outputs"), showWarnings = FALSE)
+ggsave(file.path(root, "outputs", "ts_six_regions.png"), p_overlay,
+       width = 9, height = 5.5, dpi = 300, bg = "transparent")
+```
+
+What to look at: the level of each series (Europe is far above Africa), whether the variance grows with the
+level, the trend (Asia and Africa grow, Russia / USSR does not), and the boycott points (Americas 1980, Russia / USSR
+1984, Africa 1976).
+
+## Step 2. Transformation and differencing
+
+Counts have a variance that grows with the mean, so the log stabilizes it. We use log(y + 1) because some Games
+have zero medals (Africa 1976, Russia / USSR 1984).
+
+```{r log_plot, fig.height=7}
+rg <- rg %>% mutate(log_medals = log1p(medals))
+ggplot(rg, aes(Year, log_medals, color = region)) +
+  geom_line(linewidth = 1) + geom_point(size = 1.6) +
+  facet_wrap(~ region, ncol = 2, scales = "free_y") +
+  scale_color_manual(values = cols, guide = "none") +
+  labs(x = "Year", y = "log(medals + 1)", title = "Log scale") +
+  theme_minimal(base_size = 12)
+```
+
+How many differences does each series need? (`ndiffs`: KPSS and ADF tests; 0 means the series can be used in levels.)
+
+```{r ndiffs}
+ndiff_tab <- bind_rows(lapply(regions, function(r) {
+  y <- log1p(get_region(r)$medals)
+  tibble(region = r,
+         d_kpss = ndiffs(y, test = "kpss"),
+         d_adf  = ndiffs(y, test = "adf"))
+}))
+ndiff_tab
+```
+
+```{r diff_plot, fig.height=7}
+diff_df <- rg %>% group_by(region) %>% arrange(Year) %>%
+  mutate(dlog = log_medals - lag(log_medals)) %>% ungroup() %>% filter(!is.na(dlog))
+p_diff <- ggplot(diff_df, aes(Year, dlog, color = region)) +
+  geom_hline(yintercept = 0, linetype = 2, color = "grey60") +
+  geom_line(linewidth = 1) + geom_point(size = 1.6) +
+  facet_wrap(~ region, ncol = 2, scales = "free_y") +
+  scale_color_manual(values = cols, guide = "none") +
+  labs(x = "Year", y = "First difference of log(medals + 1)",
+       title = "After log and one difference") +
+  theme_minimal(base_size = 12)
+p_diff
+```
+
+Save this plot for the slides (transparent PNG; `outputs/` is in `.gitignore`):
+
+```{r save_diff}
+dir.create(file.path(root, "outputs"), showWarnings = FALSE)
+ggsave(file.path(root, "outputs", "ts_log_first_difference.png"), p_diff,
+       width = 9, height = 7, dpi = 300, bg = "transparent")
+```
+
+### ADF and KPSS tests
+
+The two tests ask opposite questions, so they are read together:
+
+* **ADF** (H0: the series has a unit root, i.e. it is not stationary): a small p-value (below 0.05) supports stationarity.
+* **KPSS** (H0: the series is stationary around a level): a small p-value (below 0.05) says it is **not** stationary.
+
+Stationary = ADF rejects and KPSS does not. Any other combination is not clear evidence of stationarity. They are run on
+the log series and on its first difference. (`ndiffs` above uses the same two tests with its own settings, so the
+conclusions can differ slightly.)
+
+```{r adf_kpss}
+stat_tests <- bind_rows(lapply(regions, function(r) {
+  y <- log1p(get_region(r)$medals)
+  bind_rows(lapply(list("log level" = y, "first difference" = diff(y)), function(z) {
+    tibble(adf_p  = tseries::adf.test(z)$p.value,
+           kpss_p = tseries::kpss.test(z, null = "Level")$p.value)
+  }), .id = "series") %>% mutate(region = r, .before = 1)
+})) %>%
+  mutate(across(c(adf_p, kpss_p), ~ round(.x, 3)),
+         conclusion = case_when(adf_p < 0.05 & kpss_p >= 0.05 ~ "stationary",
+                                adf_p >= 0.05 & kpss_p < 0.05 ~ "not stationary",
+                                TRUE                          ~ "tests disagree"))
+stat_tests
+```
+
+(p-values are cut at 0.01 and 0.1 by the tests; 0.01 means "0.01 or smaller", 0.1 "0.1 or larger".)
+
+### ACF and PACF of the series
+
+For each region, the ACF and PACF of the log series (left) and of its first difference (right). A slowly decaying ACF
+points to a trend (difference it); after differencing, a spike at lag 1 in the ACF suggests an MA(1) term and in the PACF
+an AR(1) term. Bands are 95% limits: with only 19 Games, spikes inside them are noise.
+
+```{r acf_pacf, fig.height=6}
+for (r in regions) {
+  y <- log1p(get_region(r)$medals)
+  par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+  acf(y,       lag.max = 8, main = paste(r, "- ACF, log level"))
+  acf(diff(y), lag.max = 8, main = paste(r, "- ACF, first difference"))
+  pacf(y,       lag.max = 8, main = paste(r, "- PACF, log level"))
+  pacf(diff(y), lag.max = 8, main = paste(r, "- PACF, first difference"))
+}
+par(mfrow = c(1, 1))
+```
+
+## Step 3. Regression and residual diagnostics
+
+First the regression, as in the course: `lm` of log(y') on delegation size, host and boycott, one model per region
+(a predictor that never changes in a region is dropped: host in Africa, which never hosted; boycott in Oceania). Delegation
+size enters as log(1 + athletes), so its coefficient reads as an elasticity.
+
+```{r lm_fit}
+make_xreg <- function(d) {
+  X <- cbind(delegation = log1p(d$n_athletes), host = d$host, boycott = d$boycott)
+  X[, apply(X, 2, sd) > 0, drop = FALSE]
+}
+
+# Fit the model to regression, one lm per region
+lm_fits <- lapply(regions, function(r) {
+  d <- get_region(r)
+  df <- data.frame(logy = log1p(d$medals), make_xreg(d))
+  lm(reformulate(setdiff(names(df), "logy"), response = "logy"), data = df)
+})
+names(lm_fits) <- regions
+
+for (r in regions) {
+  cat("\n==================== ", r, " ====================\n")
+  print(summary(lm_fits[[r]]))
+  print(round(confint(lm_fits[[r]]), 3))
+}
+```
+
+### Residual diagnostics
+
+Residuals against fitted values (no pattern and constant spread) and the normal Q-Q plot (points near the line), by region.
+
+```{r lm_diag, fig.height=4, fig.width=9}
+for (r in regions) {
+  par(mfrow = c(1, 2))
+  plot(lm_fits[[r]], which = 1, sub.caption = r)
+  plot(lm_fits[[r]], which = 2, sub.caption = r)
+  par(mfrow = c(1, 1))
+}
+```
+
+### Serial correlation
+
+`checkresiduals` shows the residuals over time, their ACF and histogram, and the Breusch-Godfrey test (H0: no serial
+correlation). A small p-value, or spikes in the ACF, means the errors depend on time and need ARIMA errors (Step 4).
+
+```{r lm_serial, fig.height=4, fig.width=9}
+for (r in regions) {
+  cat("\n==================== ", r, " ====================\n")
+  checkresiduals(lm_fits[[r]])
+}
+```
+
+The Breusch-Godfrey p-values are printed by `checkresiduals` but hidden when knitting, so here they are in one table:
+
+```{r lm_bg}
+bg_tab <- bind_rows(lapply(regions, function(r) {
+  bg <- NULL
+  invisible(capture.output(bg <- checkresiduals(lm_fits[[r]], plot = FALSE)))   # same test as the plot above
+  tibble(region = r, bg_statistic = unname(bg$statistic), bg_lag = unname(bg$parameter), p_breusch_godfrey = bg$p.value)
+}))
+bg_tab %>% mutate(across(c(bg_statistic, p_breusch_godfrey), ~ round(.x, 3)))
+```
+
+## Step 4. ARIMA errors with `auto.arima`, residuals by region
+
+Same model for every region, on log(y'). The tests of Step 2 look at the series; the dynamic regression needs the errors
+of the regression to be stationary, and the predictors (delegation size) can explain part of the trend. So `auto.arima`
+chooses $d$, $p$ and $q$ for each region by AICc, on the regression errors. The orders are then checked with the residuals. Next to it we fit the same regression with the same $d$ and
+no ARMA terms ($p = q = 0$), so the two models differ only in the ARMA part of the errors (if `auto.arima` chose no ARMA
+terms, they are the same model). To force $d$ for a region, set it in `d_region`.
+
+```{r fit_arima}
+# Differences per region: NA lets auto.arima choose d on the regression errors; set a number to force it,
+# e.g. d_region["Europe"] <- 1
+d_region <- setNames(rep(NA_integer_, length(regions)), regions)
+
+fits <- lapply(regions, function(r) {
+  d <- get_region(r)
+  y <- ts(log1p(d$medals), start = 1, frequency = 1)   # index 1 = 1952, one step = one Games
+  X <- make_xreg(d)
+  fit_auto  <- auto.arima(y, d = d_region[[r]], xreg = X, ic = "aicc")   # d, p, q chosen by AICc
+  ord       <- arimaorder(fit_auto)[1:3]
+  # auto.arima may drop the intercept (regression through the origin); refit with the same orders and
+  # an intercept so the model matches the equation (beta_0 included)
+  fit_arima <- Arima(y, order = ord, xreg = X, include.mean = TRUE)
+  d_used    <- ord[["d"]]
+  list(region = r, y = y, X = X,
+       arima = fit_arima,
+       plain = Arima(y, order = c(0, d_used, 0), xreg = X))          # same d, no ARMA terms
+})
+names(fits) <- regions
+
+order_tab <- bind_rows(lapply(fits, function(f) tibble(
+  region = f$region,
+  arima_errors = paste0("ARIMA(", paste(arimaorder(f$arima)[1:3], collapse = ","), ")"),
+  predictors = paste(colnames(f$X), collapse = ", "),
+  AICc_arima = round(f$arima$aicc, 1))))
+order_tab
+```
+
+The same series with `auto.arima` and **no predictors** (ARIMA of the log series alone), to see how much of the time
+dependence the predictors already explain. If the model with predictors has no ARMA terms (0,0,0) while the series alone
+needs them, the predictors (delegation size, host, boycott) absorb the dependence over time. AICc values are only comparable
+when both models use the same $d$.
+
+```{r arima_only}
+arima_only <- bind_rows(lapply(fits, function(f) {
+  m <- auto.arima(f$y, ic = "aicc")
+  tibble(region = f$region,
+         series_alone = paste0("ARIMA(", paste(arimaorder(m)[1:3], collapse = ","), ")"),
+         AICc_alone = round(m$aicc, 1),
+         p_ljung_alone = round(Box.test(residuals(m), lag = 6, type = "Ljung-Box",
+                                        fitdf = m$arma[1] + m$arma[2])$p.value, 3))
+}))
+order_tab %>% select(region, with_predictors = arima_errors, AICc_with_predictors = AICc_arima) %>%
+  left_join(arima_only, by = "region")
+```
+
+Coefficients and p-values side by side: with ARMA terms in the errors and without (same differencing).
+
+```{r coef_tab}
+coef_arima <- function(f) {
+  cf <- coef(f$arima); se <- sqrt(diag(vcov(f$arima)))
+  tibble(term = names(cf), est_arima = cf, p_arima = 2 * pnorm(-abs(cf / se))) %>%
+    filter(term %in% colnames(f$X))
+}
+coef_plain <- function(f) {
+  cf <- coef(f$plain); se <- sqrt(diag(vcov(f$plain)))
+  tibble(term = names(cf), est_plain = cf, p_plain = 2 * pnorm(-abs(cf / se))) %>%
+    filter(term %in% colnames(f$X))
+}
+side <- bind_rows(lapply(fits, function(f)
+  left_join(coef_arima(f), coef_plain(f), by = "term") %>% mutate(region = f$region, .before = 1)))
+side %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+### Output of one fitted model (Asia and Russia / USSR)
+
+The full R output of the dynamic regression with ARIMA errors for one region: the coefficients with their standard
+errors, $\sigma^2$, the log likelihood and AIC, AICc and BIC. Below it, the same coefficients as a table with the z value
+and the p-value. Asia has an AR(1) error (`ar1`) and an intercept; Russia / USSR is fitted on first differences, so it has no
+intercept and no ARMA terms. To look at another region, change the names in the vector.
+
+```{r arima_summary}
+for (r in c("Asia", "Russia / USSR")) {
+  f <- fits[[r]]$arima
+  cat("\n=====", r, "=====\n")
+  print(f)
+}
+
+coef_full <- bind_rows(lapply(c("Asia", "Russia / USSR"), function(r) {
+  f <- fits[[r]]$arima
+  cf <- coef(f); se <- sqrt(diag(vcov(f)))
+  tibble(region = r, term = names(cf), estimate = cf, std_error = se,
+         z = cf / se, p_value = 2 * pnorm(-abs(cf / se)))
+}))
+coef_full %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+Check of the residuals by region (model with `auto.arima` errors). Assumptions to check: the residuals are centered and
+have no pattern over time, are uncorrelated (ACF), have constant variance, and are roughly normal (histogram and Q-Q plot).
+
+```{r resid_panel_fun}
+resid_panel <- function(res, name) {
+  op <- par(mfrow = c(1, 4), mar = c(4, 4, 3, 1)); on.exit(par(op))
+  plot(as.numeric(res), type = "o", pch = 19, main = paste(name, "- residuals"),
+       xlab = "Games index (1 = 1952)", ylab = "")
+  abline(h = 0, lty = 2)
+  acf(res, lag.max = 8, main = paste(name, "- ACF"))
+  hist(res, breaks = 8, main = paste(name, "- histogram"), xlab = "")
+  qqnorm(as.numeric(res), main = paste(name, "- normal Q-Q")); qqline(as.numeric(res))
+}
+```
+
+```{r resid_arima, fig.height=3.2, fig.width=12}
+for (r in regions) resid_panel(residuals(fits[[r]]$arima), r)
+```
+
+Tests on the residuals, by region:
+
+* **Ljung-Box** (H0: no autocorrelation), with the ARMA terms (`arima`) and without them (`plain`): p above 0.05 means no
+  evidence of autocorrelation. A small p in `plain` and a large one in `arima` says that the ARMA terms are needed.
+* **Ljung-Box on the squared residuals** (H0: constant variance over time).
+* **Largest residual**: the Games where it occurs. It should not be a boycott or ban year if the indicator did its job.
+
+```{r resid_tests}
+resid_tests <- bind_rows(lapply(fits, function(f) {
+  res <- as.numeric(residuals(f$arima)); k <- 6
+  fitdf <- f$arima$arma[1] + f$arima$arma[2]
+  yrs <- get_region(f$region)$Year
+  tibble(region = f$region,
+         mean_resid     = mean(res),
+         p_ljung_arima  = Box.test(res, lag = k, type = "Ljung-Box", fitdf = fitdf)$p.value,
+         p_ljung_plain  = Box.test(residuals(f$plain), lag = k, type = "Ljung-Box")$p.value,
+         p_ljung_sq     = Box.test(res^2, lag = k, type = "Ljung-Box")$p.value,
+         largest_resid_year = yrs[which.max(abs(res))])
+}))
+resid_tests %>% mutate(across(c(mean_resid, starts_with("p_")), ~ round(.x, 3)))
+```

@@ -13,3 +13,10 @@
 
 # Olympedia page cache (re-created by R/01b_fix_medals_olympedia.R)
 data/raw/olympedia_cache/
+
+# Generated results (re-created by the scripts and reports)
+outputs/*
+!outputs/.gitkeep
+
+# Knitted reports
+reports/*.html
