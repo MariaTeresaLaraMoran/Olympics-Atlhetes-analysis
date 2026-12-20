@@ -1,0 +1,370 @@
+---
+title: "Count regression: medals per athlete per Games"
+subtitle: "STA 6934 project, Poisson section"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, comment = "",
+                      fig.width = 8, fig.height = 4.5, dpi = 150)
+options(width = 110)
+```
+
+```{r packages}
+suppressPackageStartupMessages({
+  library(dplyr); library(readr); library(tidyr); library(ggplot2)
+  library(MASS); library(pscl); library(AER); library(sandwich); library(lmtest)
+})
+select <- dplyr::select   # MASS masks dplyr::select
+
+# ---- Project folder ------------------------------------------------------------
+# Finds the repo folder whether you run chunks one by one or Knit, and wherever this
+# file sits. If it still cannot find it, write your repo path in `my_repo` below.
+my_repo <- "C:/Users/leona/Olympics-Atlhetes-analysis"
+candidates <- c(".", "..", my_repo)
+root <- candidates[file.exists(file.path(candidates, "data", "processed", "athlete_games.csv"))][1]
+if (is.na(root)) stop("Cannot find data/processed/athlete_games.csv. Set `my_repo` to your repo folder.")
+root <- normalizePath(root, winslash = "/")
+cat("Project folder:", root, "\n")
+out_dir <- file.path(root, "outputs")
+dir.create(out_dir, showWarnings = FALSE)
+```
+
+# 1. Data
+
+Response: `n_medals`, the medals one athlete wins at one Games (from `athlete_games.csv`, one row per athlete per Games).
+Exposure: `n_events`, the events the athlete entered at that Games, used as `offset(log(n_events))`. The model therefore describes **medals per event entered**.
+
+Country enters through the Olympic **region** (`noc_regions_rings.csv`, built by `R/02b_make_regions.R`), not the Pareto groups. The Pareto groups were defined from the response, which is circular (professor's feedback).
+
+```{r data}
+ag <- read_csv(file.path(root, "data", "processed", "athlete_games.csv"), show_col_types = FALSE, guess_max = 1e5) |>
+  select(-any_of(c("region", "region_color")))
+rg <- read_csv(file.path(root, "data", "processed", "noc_regions_rings.csv"), show_col_types = FALSE)
+
+# Host NOC per Games (Summer and Winter), coded as the NOC appears in the data
+hosts <- tribble(~Year, ~Season, ~host_noc,
+ 1896,"Summer","GRE", 1900,"Summer","FRA", 1904,"Summer","USA", 1906,"Summer","GRE", 1908,"Summer","GBR",
+ 1912,"Summer","SWE", 1920,"Summer","BEL", 1924,"Summer","FRA", 1928,"Summer","NED", 1932,"Summer","USA",
+ 1936,"Summer","GER", 1948,"Summer","GBR", 1952,"Summer","FIN", 1956,"Summer","AUS", 1960,"Summer","ITA",
+ 1964,"Summer","JPN", 1968,"Summer","MEX", 1972,"Summer","FRG", 1976,"Summer","CAN", 1980,"Summer","URS",
+ 1984,"Summer","USA", 1988,"Summer","KOR", 1992,"Summer","ESP", 1996,"Summer","USA", 2000,"Summer","AUS",
+ 2004,"Summer","GRE", 2008,"Summer","CHN", 2012,"Summer","GBR", 2016,"Summer","BRA", 2020,"Summer","JPN",
+ 2024,"Summer","FRA",
+ 1924,"Winter","FRA", 1928,"Winter","SUI", 1932,"Winter","USA", 1936,"Winter","GER", 1948,"Winter","SUI",
+ 1952,"Winter","NOR", 1956,"Winter","ITA", 1960,"Winter","USA", 1964,"Winter","AUT", 1968,"Winter","FRA",
+ 1972,"Winter","JPN", 1976,"Winter","AUT", 1980,"Winter","USA", 1984,"Winter","YUG", 1988,"Winter","CAN",
+ 1992,"Winter","FRA", 1994,"Winter","NOR", 1998,"Winter","JPN", 2002,"Winter","USA", 2006,"Winter","ITA",
+ 2010,"Winter","CAN", 2014,"Winter","RUS", 2018,"Winter","KOR", 2022,"Winter","CHN")
+stopifnot(!anyDuplicated(hosts[, 1:2]))
+
+# 20 most common sports (by athlete-Games); the rest are "Other"
+top_sports <- ag |> filter(Sport != "Art Competitions") |> count(Sport, sort = TRUE) |>
+  slice_head(n = 20) |> pull(Sport)
+
+d_all <- ag |>
+  left_join(select(rg, NOC, region), by = "NOC") |>
+  left_join(hosts, by = c("Year", "Season"))
+
+d <- d_all |>
+  filter(Sport != "Art Competitions",       # IOC does not count art medals
+         !is.na(region), region != "Mixed or Other",   # 14 rows without NOC; 154 refugee/independent rows
+         !is.na(Age)) |>                    # base case: drop missing age (~3%)
+  mutate(host   = as.integer(!is.na(host_noc) & NOC == host_noc),
+         region = relevel(factor(region), ref = "Europe"),
+         sport  = relevel(factor(ifelse(Sport %in% top_sports, Sport, "Other")), ref = "Athletics"),
+         Sex    = factor(Sex),
+         era    = factor(era),
+         age_c  = Age - 25)                 # centered so the intercept is a 25-year-old
+
+tibble(step = c("athlete-Games rows", "analysis rows"), n = c(nrow(d_all), nrow(d)))
+```
+
+Season is **not** used as a predictor: sport almost determines it (every sport except "Other" and a few early cases belongs to one season), so the two would be nearly collinear.
+
+# 2. Exploratory look at the response
+
+```{r eda}
+d |> summarise(n = n(), mean = mean(n_medals), variance = var(n_medals),
+               var_to_mean = var(n_medals) / mean(n_medals),
+               share_zeros = mean(n_medals == 0), max = max(n_medals))
+table(medals = d$n_medals)
+
+d |> group_by(region) |>
+  summarise(athlete_games = n(), mean_medals = mean(n_medals), var_to_mean = var(n_medals) / mean(n_medals),
+            share_zeros = mean(n_medals == 0), medals_per_event = sum(n_medals) / sum(n_events)) |>
+  arrange(desc(medals_per_event))
+```
+
+## Histogram with Poisson and negative binomial fits overlaid
+
+The overlays below are **intercept-only** fits (no predictors, no offset). They describe the raw distribution. The model-based check comes in section 5.
+
+```{r fig1, fig.height = 4.8}
+pois0 <- glm(n_medals ~ 1, family = poisson, data = d)
+nb0   <- glm.nb(n_medals ~ 1, data = d)
+lam   <- exp(coef(pois0)); th0 <- nb0$theta; mu0 <- exp(coef(nb0))
+
+k <- 0:8
+f1 <- tibble(k = k,
+             Observed            = sapply(k, \(x) sum(d$n_medals == x)),
+             Poisson             = nrow(d) * dpois(k, lam),
+             `Negative binomial` = nrow(d) * dnbinom(k, size = th0, mu = mu0))
+f1
+
+p1 <- ggplot(f1, aes(k)) +
+  geom_col(aes(y = Observed), fill = "#C9CDD2", width = 0.85) +
+  geom_line(data = pivot_longer(f1, c(Poisson, `Negative binomial`), names_to = "fit"),
+            aes(y = value, colour = fit, linetype = fit), linewidth = 0.7) +
+  geom_point(data = pivot_longer(f1, c(Poisson, `Negative binomial`), names_to = "fit"),
+             aes(y = value, colour = fit, shape = fit), size = 2.4) +
+  scale_y_sqrt(breaks = c(0, 1000, 5000, 20000, 50000, 100000, 170000), labels = scales::comma) +
+  scale_x_continuous(breaks = k) +
+  scale_colour_manual(values = c(Poisson = "#257de0", `Negative binomial` = "#f47230")) +
+  labs(x = "Medals won by an athlete at one Games", y = "Athlete-Games (square-root scale)",
+       colour = NULL, linetype = NULL, shape = NULL,
+       title = "Medals per athlete per Games: observed counts vs intercept-only fits",
+       subtitle = sprintf("Bars = observed; n = %s. Poisson mean %.3f; NB theta = %.2f",
+                          scales::comma(nrow(d)), lam, th0)) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(), panel.grid.major.x = element_blank())
+p1
+ggsave(file.path(out_dir, "count_fig1_histogram_intercept_fits.png"), p1, width = 8, height = 4.8, dpi = 200)
+```
+
+The y-axis is square-root scaled. On a linear axis the bars above 2 medals would be invisible.
+
+# 3. Poisson GLM: null, reduced and full models
+
+```{r poisson}
+f_full <- n_medals ~ region + sport + Sex + age_c + I(age_c^2) + era + host + offset(log(n_events))
+
+m_null <- glm(n_medals ~ 1 + offset(log(n_events)), family = poisson, data = d)
+m_red  <- glm(n_medals ~ region + sport + offset(log(n_events)), family = poisson, data = d)
+m_full <- glm(f_full, family = poisson, data = d)
+
+summary(m_full)
+```
+
+## Nested models: likelihood ratio tests
+
+```{r lrt}
+anova(m_null, m_red, m_full, test = "LRT")
+drop1(m_full, test = "LRT")   # each predictor as a whole
+rm(m_null, m_red); invisible(gc())   # free memory before the heavier models
+```
+
+# 4. Poisson assumptions: dispersion and zeros
+
+```{r dispersion}
+mu_p <- fitted(m_full)
+c(pearson_X2_over_df = sum(residuals(m_full, type = "pearson")^2) / df.residual(m_full),
+  deviance_over_df   = deviance(m_full) / df.residual(m_full))
+
+# Cameron-Trivedi test, two-sided: H0 dispersion = 1
+dispersiontest(m_full, alternative = "two.sided")
+
+c(observed_zeros = mean(d$n_medals == 0), poisson_predicted_zeros = mean(dpois(0, mu_p)))
+```
+
+**Reading:** the dispersion is **below** 1 (underdispersion), not above, and the model predicts slightly **more** zeros than we observe. Once sport, region and the other predictors are in, there is no sign of overdispersion and no excess of zeros overall. The mild marginal overdispersion in section 2 (variance/mean about 1.1) came from mixing very different athletes, and the predictors explain it.
+
+## Is the offset worth it?
+
+The offset log(events) has its coefficient fixed at 1: expected medals are assumed proportional to events entered. Two checks: (a) estimate that coefficient freely; (b) drop the offset entirely.
+
+```{r offset_check}
+m_free   <- glm(n_medals ~ region + sport + Sex + age_c + I(age_c^2) + era + host + log(n_events), family = poisson, data = d)
+m_nooff  <- glm(n_medals ~ region + sport + Sex + age_c + I(age_c^2) + era + host, family = poisson, data = d)
+
+# (a) free coefficient on log(events): close to 1?
+b_off <- coef(summary(m_free))["log(n_events)", ]
+c(estimate = b_off[[1]], lower95 = b_off[[1]] - 1.96 * b_off[[2]], upper95 = b_off[[1]] + 1.96 * b_off[[2]])
+anova(m_full, m_free, test = "LRT")
+
+# (b) with vs without offset
+tibble(model = c("offset (fixed at 1)", "free coefficient", "no offset"),
+       AIC   = c(AIC(m_full), AIC(m_free), AIC(m_nooff)),
+       pearson_dispersion = c(sum(residuals(m_full, "pearson")^2) / df.residual(m_full),
+                              sum(residuals(m_free, "pearson")^2) / df.residual(m_free),
+                              sum(residuals(m_nooff, "pearson")^2) / df.residual(m_nooff)))
+
+# Which sport effects change most without the offset (rate ratios vs Athletics)?
+tibble(term = names(coef(m_full)), with_offset = exp(coef(m_full)), without_offset = exp(coef(m_nooff))) |>
+  filter(grepl("^sport", term)) |>
+  mutate(change_pct = 100 * (without_offset / with_offset - 1)) |>
+  arrange(desc(abs(change_pct))) |> head(6)
+
+d |> group_by(sport) |> summarise(mean_events = mean(n_events)) |> arrange(desc(mean_events)) |> head(5)
+rm(m_free, m_nooff); invisible(gc())
+```
+
+# 5. Quasi-Poisson
+
+The quasi-Poisson keeps the Poisson mean model but lets the variance be Var(Y) = φμ, with φ estimated from the Pearson residuals. φ < 1 means **underdispersion**. A negative binomial cannot model that: its variance μ + μ²/θ is never below μ, so with underdispersed data θ just runs off towards infinity and the model collapses back to the Poisson. The quasi-Poisson is therefore the right check here, not the negative binomial.
+
+```{r qp}
+m_qp <- glm(f_full, family = quasipoisson, data = d)
+summary(m_qp)
+phi <- summary(m_qp)$dispersion
+c(phi = phi, SE_multiplier_sqrt_phi = sqrt(phi))
+
+# H0: dispersion = 1 against H1: dispersion < 1 (underdispersion)
+dispersiontest(m_full, alternative = "less")
+```
+
+```{r qp_vs_pois}
+cmp <- tibble(term     = names(coef(m_full)),
+              estimate = coef(m_full),                # identical in both models
+              se_pois  = sqrt(diag(vcov(m_full))),
+              se_qp    = sqrt(diag(vcov(m_qp))),
+              p_pois   = summary(m_full)$coefficients[, 4],
+              p_qp     = summary(m_qp)$coefficients[, 4])
+max(abs(coef(m_qp) - coef(m_full)))                    # 0: same estimates
+cmp |> filter(!grepl("^sport", term)) |> mutate(across(-term, \(x) signif(x, 4)))
+
+# Terms whose significance at 5% changes between the two models
+cmp |> filter((p_pois < 0.05) != (p_qp < 0.05))
+
+drop1(m_qp, test = "F")   # each predictor as a whole, F tests (quasi-likelihood has no AIC)
+```
+
+# 6. Zero-inflated and hurdle checks
+
+The professor warned about zero-inflation, so we test it directly instead of assuming it either way.
+
+* **ZIP**: Poisson counts plus an extra "structural zero" process (zero part depends on region and sport).
+* **Hurdle (Poisson)**: one logistic model for *whether* an athlete medals, and a zero-truncated Poisson for *how many* medals, given at least one. Unlike the ZIP, it can produce fewer zeros than a Poisson.
+* **Binomial (cloglog)**: a check on the structure of the data. An athlete can win at most one medal per event, so `n_medals <= n_events`. The Poisson ignores this bound, which is one reason it shows underdispersion.
+
+```{r zeros_models}
+# The ZIP is slow (about 75 s on a fast machine, several minutes on a laptop).
+# It is off by default; set fit_zip <- TRUE to include it. The hurdle model takes ~15 s.
+fit_zip <- FALSE
+if (fit_zip) {
+  m_zip <- zeroinfl(n_medals ~ region + sport + Sex + age_c + I(age_c^2) + era + host + offset(log(n_events)) |
+                      region + sport, data = d, dist = "poisson")
+}
+m_hp  <- hurdle(n_medals ~ region + sport + Sex + age_c + I(age_c^2) + era + host + offset(log(n_events)) |
+                  region + sport + Sex + age_c + I(age_c^2) + era + host + offset(log(n_events)),
+                data = d, dist = "poisson", zero.dist = "binomial")
+m_bin <- glm(cbind(n_medals, n_events - n_medals) ~ region + sport + Sex + age_c + I(age_c^2) + era + host,
+             family = binomial(link = "cloglog"), data = d)
+
+summary(m_hp)
+if (fit_zip) vuong(m_full, m_zip)    # Poisson vs ZIP
+vuong(m_full, m_hp)     # Poisson vs hurdle
+invisible(gc())
+```
+
+## Model comparison and expected frequencies
+
+```{r compare}
+models <- list(Poisson = m_full, `Hurdle Poisson` = m_hp, `Binomial (cloglog)` = m_bin)
+if (fit_zip) models <- c(models[1], list(ZIP = m_zip), models[2:3])
+
+expected <- function(m, k) {
+  if (inherits(m, c("zeroinfl", "hurdle"))) return(colSums(predict(m, type = "prob", at = k)))
+  if (inherits(m, "negbin")) return(sapply(k, \(x) sum(dnbinom(x, size = m$theta, mu = fitted(m)))))
+  if (family(m)$family == "binomial") return(sapply(k, \(x) sum(dbinom(x, d$n_events, fitted(m)))))
+  sapply(k, \(x) sum(dpois(x, fitted(m))))
+}
+
+k <- 0:6
+freq <- sapply(models, expected, k = k)
+freq_tbl <- tibble(medals = k, Observed = sapply(k, \(x) sum(d$n_medals == x))) |>
+  bind_cols(as_tibble(round(freq)))
+freq_tbl
+
+tibble(model = names(models),
+       df    = sapply(models, \(m) attr(logLik(m), "df")),
+       logLik = sapply(models, \(m) as.numeric(logLik(m))),
+       AIC   = sapply(models, AIC),
+       BIC   = sapply(models, BIC),
+       pred_zero_share = freq[1, ] / nrow(d)) |>
+  mutate(dAIC = AIC - min(AIC)) |>
+  arrange(AIC) |>
+  mutate(across(c(logLik, AIC, BIC, dAIC), round), pred_zero_share = round(pred_zero_share, 4))
+```
+
+```{r fig2, fig.height = 4.8}
+f2 <- freq_tbl |> select(-`Binomial (cloglog)`) |>
+  pivot_longer(-c(medals, Observed), names_to = "model", values_to = "expected") |>
+  mutate(model = factor(model, levels = intersect(c("Poisson", "ZIP", "Hurdle Poisson"), names(models))))
+
+f2 <- f2 |> mutate(resid = sqrt(Observed) - sqrt(expected))
+
+p2 <- ggplot(f2, aes(medals, resid, colour = model, linetype = model, shape = model)) +
+  geom_hline(yintercept = 0, colour = "#666666", linewidth = 0.4) +
+  geom_line(linewidth = 0.7) +
+  geom_point(size = 2.4) +
+  scale_x_continuous(breaks = k) +
+  scale_colour_manual(values = c(Poisson = "#257de0",
+                                 ZIP = "#00b894", `Hurdle Poisson` = "#6a4ce2")) +
+  labs(x = "Medals won by an athlete at one Games",
+       y = "sqrt(observed) - sqrt(expected)",
+       colour = NULL, linetype = NULL, shape = NULL,
+       title = "Where each fitted model misses the observed counts",
+       subtitle = "0 = perfect fit; above 0 = model predicts too few.") +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(), panel.grid.major.x = element_blank())
+p2
+ggsave(file.path(out_dir, "count_fig2_expected_vs_observed.png"), p2, width = 8, height = 4.8, dpi = 200)
+```
+
+# 7. Independence: cluster-robust standard errors
+
+Teammates win or lose a team medal together, and athletes from the same country at the same Games share coaching and funding. Rows are therefore **not independent**, which is a separate problem from overdispersion. We cluster the standard errors by country delegation (NOC x Games).
+
+```{r cluster}
+cl <- interaction(d$NOC, d$Year, d$Season, drop = TRUE)
+V_cl <- vcovCL(m_full, cluster = cl)
+ct <- coeftest(m_full, vcov = V_cl)
+
+keep <- !grepl("^sport|Intercept", rownames(ct))
+tibble(term       = rownames(ct)[keep],
+       estimate   = ct[keep, 1],
+       naive_SE   = sqrt(diag(vcov(m_full)))[keep],
+       cluster_SE = ct[keep, 2],
+       SE_ratio   = cluster_SE / naive_SE,
+       p_cluster  = ct[keep, 4]) |>
+  mutate(across(-term, \(x) signif(x, 3)))
+```
+
+## Rate ratios (Poisson, cluster-robust 95% CI)
+
+`exp(beta)` is the multiplicative change in **medals per event entered**. Reference levels: Europe, Athletics, female, age 25, era 1896-1948, not host.
+
+```{r rr}
+ci <- coefci(m_full, vcov = V_cl)
+tibble(term = rownames(ci), rate_ratio = exp(coef(m_full)), lower = exp(ci[, 1]), upper = exp(ci[, 2])) |>
+  filter(!grepl("^sport|Intercept|age_c", term)) |>
+  mutate(across(-term, \(x) round(x, 3)))
+
+# Age effect: peak of the quadratic
+b <- coef(m_full)
+c(age_at_peak_rate = unname(25 - b["age_c"] / (2 * b["I(age_c^2)"])))
+```
+
+# 8. Key takeaways
+
+```{r takeaway_numbers, include = FALSE}
+disp <- sum(residuals(m_full, type = "pearson")^2) / df.residual(m_full)
+z_obs <- mean(d$n_medals == 0); z_pois <- mean(dpois(0, mu_p))
+aics <- sapply(models, AIC)
+rr <- exp(coef(m_full))
+cl_ratio <- range((ct[keep, 2] / sqrt(diag(vcov(m_full)))[keep]))
+```
+
+1. **No overdispersion once predictors are in.** The Pearson dispersion is `r round(disp, 3)` (Cameron-Trivedi test rejects 1 on the *under*dispersion side). The raw variance/mean ratio of about 1.1 comes from pooling very different athletes, and sport plus region explain it.
+2. **The data are underdispersed, so the quasi-Poisson replaces the negative binomial.** The quasi-Poisson estimates φ = `r round(phi, 3)` (below 1; one-sided test against 1: p < 2.2e-16). A negative binomial can only add variance (μ + μ²/θ ≥ μ), so it cannot model this. The quasi-Poisson gives identical estimates; its standard errors are √φ = `r round(sqrt(phi), 3)` times the Poisson's. Only Oceania changes significance at 5% (p `r signif(cmp$p_pois[cmp$term == 'regionOceania'], 2)` to `r signif(cmp$p_qp[cmp$term == 'regionOceania'], 2)`). The underdispersion is statistically clear but small in size.
+3. **No excess zeros overall.** We observe `r round(100 * z_obs, 1)`% zeros and the Poisson predicts `r round(100 * z_pois, 1)`%. The "tons of zeros" are already explained by a low medal rate (`r round(sum(d$n_medals) / sum(d$n_events), 3)` medals per event entered), not by a separate zero process.
+4. **The Poisson's problem is the shape of the distribution, not the zeros.** It under-predicts athletes with exactly 1 medal and over-predicts 2 medals (see the frequency table). The **hurdle model** (logit for "any medal", truncated Poisson for "how many") fits clearly best: AIC `r format(round(aics[["Hurdle Poisson"]]), big.mark = ",")` vs `r format(round(aics[["Poisson"]]), big.mark = ",")` for the Poisson, and it matches the zeros exactly by construction. It still under-predicts the rare 5+ medal athletes. The binomial, which enforces the one-medal-per-event cap, is second best but badly under-predicts 3+ medals, so the cap alone does not explain the misfit. When fitted (`fit_zip <- TRUE`), the ZIP improves on the Poisson too (AIC 215,794), but its zero part is unstable: Africa's zero-part estimate is about -9.7 with SE about 34, so it does not converge to a finite value.
+5. **Main effects (Poisson rate ratios, medals per event entered).** Relative to Europe, Russia/USSR is about `r round(rr[["regionRussia / USSR"]], 1)`x and the Americas about `r round(rr[["regionAmericas"]], 2)`x, while Asia (`r round(rr[["regionAsia"]], 2)`x) and Africa (`r round(rr[["regionAfrica"]], 2)`x) are lower. Host athletes are about `r round(rr[["host"]], 2)`x. Men are about `r round(rr[["SexM"]], 2)`x women. The fitted rate rises with age up to about `r round(25 - b[["age_c"]] / (2 * b[["I(age_c^2)"]]))` (shallow quadratic). Both post-1948 eras are about `r round(rr[["era1992-2024"]], 2)`x the pre-1952 rate. The hurdle model splits these effects: its zero part (whether an athlete medals) has the same signs as the Poisson, but in its count part (how many medals, given at least one) Asia and Oceania are *positive* vs Europe and the host effect is not significant. Hosting helps an athlete reach the podium, not win more medals once there.
+6. **Inference should use cluster-robust SEs.** Clustering by delegation inflates the SEs `r round(cl_ratio[1], 1)` to `r round(cl_ratio[2], 1)` times. The effects above survive this correction (Oceania vs Europe was already not significant), but the naive Wald and LRT p-values overstate the evidence.
+
+**Recommended final model:** the Poisson GLM with cluster-robust SEs as the main, interpretable model, with the hurdle model reported as the better-fitting alternative. The quasi-Poisson confirms mild underdispersion (φ < 1), which rules out the negative binomial.
