@@ -1,0 +1,236 @@
+NOC,region,country,check,region_color
+ALB,Europe,Albania,NA,#0085C7
+AND,Europe,Andorra,NA,#0085C7
+ARM,Europe,Armenia,Caucasus; placed in Europe (European Olympic Committees),#0085C7
+AUT,Europe,Austria,NA,#0085C7
+AZE,Europe,Azerbaijan,Caucasus; placed in Europe (European Olympic Committees),#0085C7
+BEL,Europe,Belgium,NA,#0085C7
+BIH,Europe,Bosnia and Herzegovina,NA,#0085C7
+BLR,Europe,Belarus,NA,#0085C7
+BOH,Europe,Czech Republic,NA,#0085C7
+BUL,Europe,Bulgaria,NA,#0085C7
+CRO,Europe,Croatia,NA,#0085C7
+CRT,Europe,Greece,NA,#0085C7
+CYP,Europe,Cyprus,Geographically Asia; placed in Europe (European Olympic Committees),#0085C7
+CZE,Europe,Czech Republic,NA,#0085C7
+DEN,Europe,Denmark,NA,#0085C7
+ESP,Europe,Spain,NA,#0085C7
+EST,Europe,Estonia,NA,#0085C7
+FIN,Europe,Finland,NA,#0085C7
+FRA,Europe,France,NA,#0085C7
+FRG,Europe,Germany,NA,#0085C7
+GBR,Europe,UK,NA,#0085C7
+GDR,Europe,Germany,NA,#0085C7
+GEO,Europe,Georgia,Caucasus; placed in Europe (European Olympic Committees),#0085C7
+GER,Europe,Germany,NA,#0085C7
+GRE,Europe,Greece,NA,#0085C7
+HUN,Europe,Hungary,NA,#0085C7
+IRL,Europe,Ireland,NA,#0085C7
+ISL,Europe,Iceland,NA,#0085C7
+ISR,Europe,Israel,Geographically Asia; placed in Europe (European Olympic Committees),#0085C7
+ITA,Europe,Italy,NA,#0085C7
+KOS,Europe,Kosovo,NA,#0085C7
+LAT,Europe,Latvia,NA,#0085C7
+LIE,Europe,Liechtenstein,NA,#0085C7
+LTU,Europe,Lithuania,NA,#0085C7
+LUX,Europe,Luxembourg,NA,#0085C7
+MDA,Europe,Moldova,NA,#0085C7
+MKD,Europe,Macedonia,NA,#0085C7
+MLT,Europe,Malta,NA,#0085C7
+MNE,Europe,Montenegro,NA,#0085C7
+MON,Europe,Monaco,NA,#0085C7
+NED,Europe,Netherlands,NA,#0085C7
+NOR,Europe,Norway,NA,#0085C7
+POL,Europe,Poland,NA,#0085C7
+POR,Europe,Portugal,NA,#0085C7
+ROU,Europe,Romania,NA,#0085C7
+SAA,Europe,Germany,NA,#0085C7
+SCG,Europe,Serbia,NA,#0085C7
+SLO,Europe,Slovenia,NA,#0085C7
+SMR,Europe,San Marino,NA,#0085C7
+SRB,Europe,Serbia,NA,#0085C7
+SUI,Europe,Switzerland,NA,#0085C7
+SVK,Europe,Slovakia,NA,#0085C7
+SWE,Europe,Sweden,NA,#0085C7
+TCH,Europe,Czech Republic,NA,#0085C7
+TUR,Europe,Turkey,Transcontinental; placed in Europe (European Olympic Committees and European Gymnastics),#0085C7
+UKR,Europe,Ukraine,NA,#0085C7
+YUG,Europe,Serbia,NA,#0085C7
+AIN,Russia / USSR,NA,Individual Neutral Athletes (Russia/Belarus); Russia/USSR lineage region,#7B3FA0
+EUN,Russia / USSR,Russia,Unified Team (1992); Russia/USSR lineage region,#7B3FA0
+ROC,Russia / USSR,NA,Russian Olympic Committee (neutral); Russia/USSR lineage region,#7B3FA0
+RUS,Russia / USSR,Russia,Russia/USSR lineage kept as its own region (team decision),#7B3FA0
+URS,Russia / USSR,Russia,Soviet Union; Russia/USSR lineage region,#7B3FA0
+AFG,Asia,Afghanistan,NA,#D4A017
+BAN,Asia,Bangladesh,NA,#D4A017
+BHU,Asia,Bhutan,NA,#D4A017
+BRN,Asia,Bahrain,NA,#D4A017
+BRU,Asia,Brunei,NA,#D4A017
+CAM,Asia,Cambodia,NA,#D4A017
+CHN,Asia,China,NA,#D4A017
+COR,Asia,NA,Unified Korea team (2018) placed in Asia,#D4A017
+HKG,Asia,China,NA,#D4A017
+INA,Asia,Indonesia,NA,#D4A017
+IND,Asia,India,NA,#D4A017
+IRI,Asia,Iran,NA,#D4A017
+IRQ,Asia,Iraq,NA,#D4A017
+JOR,Asia,Jordan,NA,#D4A017
+JPN,Asia,Japan,NA,#D4A017
+KAZ,Asia,Kazakhstan,Transcontinental; placed in Asia,#D4A017
+KGZ,Asia,Kyrgyzstan,NA,#D4A017
+KOR,Asia,South Korea,NA,#D4A017
+KSA,Asia,Saudi Arabia,NA,#D4A017
+KUW,Asia,Kuwait,NA,#D4A017
+LAO,Asia,Laos,NA,#D4A017
+LBN,Asia,NA,Lebanon appears under both LIB and LBN,#D4A017
+LIB,Asia,Lebanon,Lebanon appears under both LIB and LBN,#D4A017
+MAL,Asia,Malaysia,"Malaya, Malaysia lineage, placed in Asia",#D4A017
+MAS,Asia,Malaysia,NA,#D4A017
+MDV,Asia,Maldives,NA,#D4A017
+MGL,Asia,Mongolia,NA,#D4A017
+MYA,Asia,Myanmar,NA,#D4A017
+NBO,Asia,Malaysia,"North Borneo, placed in Asia",#D4A017
+NEP,Asia,Nepal,NA,#D4A017
+OMA,Asia,Oman,NA,#D4A017
+PAK,Asia,Pakistan,NA,#D4A017
+PHI,Asia,Philippines,NA,#D4A017
+PLE,Asia,Palestine,NA,#D4A017
+PRK,Asia,North Korea,NA,#D4A017
+QAT,Asia,Qatar,NA,#D4A017
+SGP,Asia,NA,NA,#D4A017
+SRI,Asia,Sri Lanka,NA,#D4A017
+SYR,Asia,Syria,NA,#D4A017
+THA,Asia,Thailand,NA,#D4A017
+TJK,Asia,Tajikistan,NA,#D4A017
+TKM,Asia,Turkmenistan,NA,#D4A017
+TLS,Asia,Timor-Leste,NA,#D4A017
+TPE,Asia,Taiwan,NA,#D4A017
+UAE,Asia,United Arab Emirates,NA,#D4A017
+UZB,Asia,Uzbekistan,NA,#D4A017
+VIE,Asia,Vietnam,NA,#D4A017
+VNM,Asia,Vietnam,NA,#D4A017
+YAR,Asia,Yemen,NA,#D4A017
+YEM,Asia,Yemen,NA,#D4A017
+YMD,Asia,Yemen,NA,#D4A017
+ALG,Africa,Algeria,NA,#1A1A1A
+ANG,Africa,Angola,NA,#1A1A1A
+BDI,Africa,Burundi,NA,#1A1A1A
+BEN,Africa,Benin,NA,#1A1A1A
+BOT,Africa,Botswana,NA,#1A1A1A
+BUR,Africa,Burkina Faso,NA,#1A1A1A
+CAF,Africa,Central African Republic,NA,#1A1A1A
+CGO,Africa,Republic of Congo,NA,#1A1A1A
+CHA,Africa,Chad,NA,#1A1A1A
+CIV,Africa,Ivory Coast,NA,#1A1A1A
+CMR,Africa,Cameroon,NA,#1A1A1A
+COD,Africa,Democratic Republic of the Congo,NA,#1A1A1A
+COM,Africa,Comoros,NA,#1A1A1A
+CPV,Africa,Cape Verde,NA,#1A1A1A
+DJI,Africa,Djibouti,NA,#1A1A1A
+EGY,Africa,Egypt,NA,#1A1A1A
+ERI,Africa,Eritrea,NA,#1A1A1A
+ETH,Africa,Ethiopia,NA,#1A1A1A
+GAB,Africa,Gabon,NA,#1A1A1A
+GAM,Africa,Gambia,NA,#1A1A1A
+GBS,Africa,Guinea-Bissau,NA,#1A1A1A
+GEQ,Africa,Equatorial Guinea,NA,#1A1A1A
+GHA,Africa,Ghana,NA,#1A1A1A
+GUI,Africa,Guinea,NA,#1A1A1A
+KEN,Africa,Kenya,NA,#1A1A1A
+LBA,Africa,Libya,NA,#1A1A1A
+LBR,Africa,Liberia,NA,#1A1A1A
+LES,Africa,Lesotho,NA,#1A1A1A
+MAD,Africa,Madagascar,NA,#1A1A1A
+MAR,Africa,Morocco,NA,#1A1A1A
+MAW,Africa,Malawi,NA,#1A1A1A
+MLI,Africa,Mali,NA,#1A1A1A
+MOZ,Africa,Mozambique,NA,#1A1A1A
+MRI,Africa,Mauritius,NA,#1A1A1A
+MTN,Africa,Mauritania,NA,#1A1A1A
+NAM,Africa,Namibia,NA,#1A1A1A
+NGR,Africa,Nigeria,NA,#1A1A1A
+NIG,Africa,Niger,NA,#1A1A1A
+RHO,Africa,Zimbabwe,NA,#1A1A1A
+RSA,Africa,South Africa,NA,#1A1A1A
+RWA,Africa,Rwanda,NA,#1A1A1A
+SEN,Africa,Senegal,NA,#1A1A1A
+SEY,Africa,Seychelles,NA,#1A1A1A
+SLE,Africa,Sierra Leone,NA,#1A1A1A
+SOM,Africa,Somalia,NA,#1A1A1A
+SSD,Africa,South Sudan,NA,#1A1A1A
+STP,Africa,Sao Tome and Principe,NA,#1A1A1A
+SUD,Africa,Sudan,NA,#1A1A1A
+SWZ,Africa,Swaziland,NA,#1A1A1A
+TAN,Africa,Tanzania,NA,#1A1A1A
+TOG,Africa,Togo,NA,#1A1A1A
+TUN,Africa,Tunisia,NA,#1A1A1A
+UAR,Africa,Syria,"United Arab Republic (Egypt + Syria, 1960) placed in Africa",#1A1A1A
+UGA,Africa,Uganda,NA,#1A1A1A
+ZAM,Africa,Zambia,NA,#1A1A1A
+ZIM,Africa,Zimbabwe,NA,#1A1A1A
+ANZ,Oceania,Australia,Australasia (1908-1912) placed in Oceania,#009F3D
+ASA,Oceania,American Samoa,American Samoa placed in Oceania (not Americas),#009F3D
+AUS,Oceania,Australia,NA,#009F3D
+COK,Oceania,Cook Islands,NA,#009F3D
+FIJ,Oceania,Fiji,NA,#009F3D
+FSM,Oceania,Micronesia,NA,#009F3D
+GUM,Oceania,Guam,Guam placed in Oceania (not Americas),#009F3D
+KIR,Oceania,Kiribati,NA,#009F3D
+MHL,Oceania,Marshall Islands,NA,#009F3D
+NRU,Oceania,Nauru,NA,#009F3D
+NZL,Oceania,New Zealand,NA,#009F3D
+PLW,Oceania,Palau,NA,#009F3D
+PNG,Oceania,Papua New Guinea,NA,#009F3D
+SAM,Oceania,Samoa,NA,#009F3D
+SOL,Oceania,Solomon Islands,NA,#009F3D
+TGA,Oceania,Tonga,NA,#009F3D
+TUV,Oceania,NA,NA,#009F3D
+VAN,Oceania,Vanuatu,NA,#009F3D
+AHO,Americas,Curacao,NA,#DF0024
+ANT,Americas,Antigua,NA,#DF0024
+ARG,Americas,Argentina,NA,#DF0024
+ARU,Americas,Aruba,NA,#DF0024
+BAH,Americas,Bahamas,NA,#DF0024
+BAR,Americas,Barbados,NA,#DF0024
+BER,Americas,Bermuda,NA,#DF0024
+BIZ,Americas,Belize,NA,#DF0024
+BOL,Americas,Boliva,NA,#DF0024
+BRA,Americas,Brazil,NA,#DF0024
+CAN,Americas,Canada,NA,#DF0024
+CAY,Americas,Cayman Islands,NA,#DF0024
+CHI,Americas,Chile,NA,#DF0024
+COL,Americas,Colombia,NA,#DF0024
+CRC,Americas,Costa Rica,NA,#DF0024
+CUB,Americas,Cuba,NA,#DF0024
+DMA,Americas,Dominica,NA,#DF0024
+DOM,Americas,Dominican Republic,NA,#DF0024
+ECU,Americas,Ecuador,NA,#DF0024
+ESA,Americas,El Salvador,NA,#DF0024
+GRN,Americas,Grenada,NA,#DF0024
+GUA,Americas,Guatemala,NA,#DF0024
+GUY,Americas,Guyana,NA,#DF0024
+HAI,Americas,Haiti,NA,#DF0024
+HON,Americas,Honduras,NA,#DF0024
+ISV,Americas,"Virgin Islands, US",NA,#DF0024
+IVB,Americas,"Virgin Islands, British",NA,#DF0024
+JAM,Americas,Jamaica,NA,#DF0024
+LCA,Americas,Saint Lucia,NA,#DF0024
+MEX,Americas,Mexico,NA,#DF0024
+NCA,Americas,Nicaragua,NA,#DF0024
+NFL,Americas,Canada,NA,#DF0024
+PAN,Americas,Panama,NA,#DF0024
+PAR,Americas,Paraguay,NA,#DF0024
+PER,Americas,Peru,NA,#DF0024
+PUR,Americas,Puerto Rico,NA,#DF0024
+SKN,Americas,Saint Kitts,NA,#DF0024
+SUR,Americas,Suriname,NA,#DF0024
+TTO,Americas,Trinidad,NA,#DF0024
+URU,Americas,Uruguay,NA,#DF0024
+USA,Americas,USA,NA,#DF0024
+VEN,Americas,Venezuela,NA,#DF0024
+VIN,Americas,Saint Vincent,NA,#DF0024
+WIF,Americas,Trinidad,NA,#DF0024
+EOR,Mixed or Other,NA,Refugee team; no region,#9AA0A6
+IOA,Mixed or Other,Individual Olympic Athletes,Individual Olympic Athletes; no region,#9AA0A6
+ROT,Mixed or Other,NA,Refugee team; no region,#9AA0A6
+UNK,Mixed or Other,NA,Unknown; no region,#9AA0A6

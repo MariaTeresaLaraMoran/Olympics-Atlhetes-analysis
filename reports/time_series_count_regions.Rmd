@@ -1,0 +1,634 @@
+---
+title: "Time series: Olympic medals by region (dynamic count regression with ARMA errors)"
+author: "Maria"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 5, dpi = 120)
+pkgs <- c("dplyr", "readr", "tidyr", "ggplot2", "glarma", "MASS", "knitr", "forecast", "tseries", "gridExtra")
+miss <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+if (length(miss)) install.packages(miss)
+suppressPackageStartupMessages({
+  library(dplyr); library(readr); library(tidyr); library(ggplot2); library(glarma); library(knitr); library(grid)
+})
+
+root <- if (dir.exists("data/processed")) "." else if (dir.exists("../data/processed")) ".." else
+  stop("Open the project from the .Rproj file (data/processed not found).")
+source(file.path(root, "R", "00_region_colors.R"))   # region_levels and region_colors (ring colors)
+
+# Count distribution of the medals: "Poi" (Poisson) or "NegBin" (negative binomial, same log link).
+# The dispersion table in Step 3 says which one is needed.
+dist <- "Poi"
+```
+
+## What this file does
+
+The medals of a region at one Games are **counts** (0, 1, 2, ...),so we used a **dynamic regression for counts**: a Poisson regression whose linear predictor has an ARMA part for the dependence over time.
+The  variance grows with the mean, so there is no transformation of $y$ and no $+1$ (zero medals are allowed).
+Same data, same predictors: delegation size, host and boycott, for the six regions, Summer Games from 1952 (19 Games).
+Table: `data/processed/region_games_summer.csv` (made by `R/07_make_region_series.R`).
+
+## Model
+
+For region $r$ and Games $t$, $y_t$ is the number of medals (gold + silver + bronze) and $\lambda_t = E(y_t \mid \text{past})$ is the Poisson mean.
+
+$$
+y_t \mid \text{past} \sim \text{Poisson}(\lambda_t), \qquad
+\log \lambda_t = \beta_0 + \beta_1 \log(1 + \text{delegation}_t) + \beta_2\,\text{host}_t + \beta_3\,\text{boycott}_t + \varepsilon_t .
+$$
+
+
+* $\varepsilon_t$ is the error of the linear predictor, with an ARMA structure (GLARMA model, Davis, Dunsmuir and Streett 2003):
+$\varepsilon_t = \sum_{i=1}^{p} \phi_i \,(\varepsilon_{t-i} + \eta_{t-i}) + \sum_{j=1}^{q} \theta_j\, \eta_{t-j}$, with $\eta_t = (y_t - \lambda_t)/\sqrt{\lambda_t}$ the Pearson residual (the innovation, mean 0 and variance 1). A plain Poisson regression has no error term: the randomness is the Poisson distribution itself, $\text{Var}(y_t) = \lambda_t$. In the dynamic version $\varepsilon_t$ is added inside the log of the mean; it is not noise added to the medals, it carries the dependence over time.
+  If $p = q = 0$ then $\varepsilon_t = 0$ and the model is the ordinary Poisson regression (GLM).
+* $e^{\beta_1}$ multiplies the expected medals when the delegation grows by a factor $e$; $\beta_1$ is an elasticity. $e^{\beta_2}$ and $e^{\beta_3}$ are the ratios of expected medals with host and with boycott.
+* If the counts are more variable than the Poisson (Step 3), the same model is fitted with the negative binomial,
+  $\text{Var}(y_t) = \lambda_t + \lambda_t^2/\alpha$ (set `dist <- "NegBin"` in the setup chunk).
+* The ARMA orders ($p \le 2$, $q \le 1$) are chosen by AIC, region by region.
+* Limit: $\varepsilon_t$ is stationary, so a unit-root error like the ARIMA(0,1,0) of Russia / USSR in the log model cannot be written here.
+
+### Two Poisson models: without and with the error term
+
+Medals are observed at consecutive Games, so they form a time series, and observations close in time may be correlated. We therefore fit two Poisson models for each region and compare them:
+
+1. **Regular Poisson regression** (GLM): $\log\lambda_t = \beta_0 + \beta_1 \log(1+\text{delegation}_t) + \beta_2\,\text{host}_t + \beta_3\,\text{boycott}_t$.
+   It has no error term, and it assumes that the observations are independent given the predictors.
+2. **Dynamic Poisson regression** (GLARMA): the same model plus the error term $\varepsilon_t$ with ARMA structure in the log of the mean,
+   to take into account the correlation over time. If the regular model leaves correlated residuals, the second model is the one to use.
+
+Assumptions we review in both models (on the Pearson residuals, $\eta_t = (y_t - \hat\lambda_t)/\sqrt{\hat\lambda_t}$):
+
+* **Independence of the residuals over time**: ACF of the residuals and the Ljung-Box test (H0: no autocorrelation; p above 0.05 means no evidence of dependence). This is the main
+  check: it tells whether $\varepsilon_t$ is needed (regular model) and whether it removed the dependence (dynamic model).
+* **No pattern in the residuals over time** (residual plot centered at 0 with constant spread).
+* **Dispersion**: Pearson $\chi^2/\text{df}$ close to 1, which is the Poisson assumption $\text{Var}(y_t) = \lambda_t$.
+
+## Data
+
+```{r data}
+start_year <- 1952
+regions <- setdiff(region_levels, "Mixed or Other")
+cols <- region_colors[regions]
+
+rg <- read_csv(file.path(root, "data", "processed", "region_games_summer.csv"), show_col_types = FALSE) %>%
+  filter(Year >= start_year) %>%
+  mutate(region = factor(region, levels = regions)) %>%
+  arrange(region, Year)
+
+# Games where a boycott or ban removed most of a region's athletes (an indicator, not a fitted effect):
+#   Africa 1976, Americas and Asia 1980, Europe 1984, Russia / USSR 1984 and 2024
+boycott_tbl <- tribble(
+  ~region,         ~Year, ~boycott,
+  "Africa",         1976,  1L,
+  "Americas",       1980,  1L,
+  "Asia",           1980,  1L,
+  "Europe",         1984,  1L,
+  "Russia / USSR",  1984,  1L,
+  "Russia / USSR",  2024,  1L) %>%
+  mutate(region = factor(region, levels = regions))
+
+rg <- rg %>%
+  left_join(boycott_tbl, by = c("region", "Year")) %>%
+  mutate(boycott   = replace_na(boycott, 0L),
+         delegation = log1p(n_athletes),
+         # A boycott Game with zero medals (Africa 1976, Russia / USSR 1984) is a structural zero: the region had no
+         # medals to win. A 0/1 dummy would be perfectly separated (its coefficient goes to minus infinity), so those
+         # Games get an offset of -20 (expected medals ~ 0) and the dummy is kept only for boycott Games with medals.
+         structural_zero = as.integer(boycott == 1 & medals == 0),
+         boycott_eff     = as.integer(boycott == 1 & medals > 0),
+         off = ifelse(structural_zero == 1, -20, 0))
+
+get_region <- function(r) rg %>% filter(region == r) %>% arrange(Year)
+
+# predictors that vary within a region (a predictor that never changes is dropped: host in Africa, boycott in Africa and Oceania)
+xnames <- function(d) {
+  X <- cbind(delegation = d$delegation, host = d$host, boycott_eff = d$boycott_eff)
+  colnames(X)[apply(X, 2, sd) > 0]
+}
+rg %>% filter(structural_zero == 1) %>% select(region, Year, medals, n_athletes)
+```
+
+```{r plot, fig.height=7}
+ggplot(rg, aes(Year, medals, color = region)) +
+  geom_vline(xintercept = c(1980, 1984), linetype = 3, color = "grey60") +
+  geom_line(linewidth = 1) + geom_point(size = 1.6) +
+  geom_point(data = filter(rg, host == 1), shape = 1, size = 4.5, stroke = 1.2) +
+  facet_wrap(~ region, ncol = 2, scales = "free_y") +
+  scale_color_manual(values = cols, guide = "none") +
+  labs(x = "Year", y = "Medals (gold + silver + bronze)", title = "Summer Games medals by region, 1952-2024") +
+  theme_minimal(base_size = 12)
+```
+
+### Preprocessing: medals by region at each Games
+
+The six regions added up give the total medals of each Games. The stacked bars show how the total is shared among the regions, from 1952 to 2024.
+
+```{r stacked_plot, fig.height=5, fig.width=10}
+p_stack0 <- ggplot(rg, aes(Year, medals, fill = region)) +
+  geom_col(width = 3, color = "white", linewidth = 0.2) +
+  scale_fill_manual(values = cols, name = NULL) +
+  scale_x_continuous(breaks = sort(unique(rg$Year))) +
+  labs(x = "Year", y = "Medals (gold + silver + bronze)", title = "Medals at the Summer Games, by region (stacked: total medals of each Games)") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom", axis.text.x = element_text(angle = 45, hjust = 1))
+p_stack0
+dir.create(file.path(root, "outputs"), showWarnings = FALSE)
+ggsave(file.path(root, "outputs", "ts_count_stacked_medals_by_region.png"), p_stack0, width = 10, height = 5, dpi = 300, bg = "transparent")
+```
+
+For the model with all regions, the data are arranged as one table with the six series one after the other (6 regions x 19 Games = 114 rows, ordered by region and year) and
+region becomes a categorical predictor (Europe is the baseline). It is the same data, only organized so that one model can be fitted to all of them.
+
+## Collinearity check: delegation size and sports
+
+In the first version of the model (log scale) sports was dropped because it was highly correlated with delegation size. Collinearity is a
+property of the **predictors**, not of the distribution of the response, so it does not disappear when we change from the log-linear
+model to the Poisson. We check it again here, **within each region**: correlation of the predictors, VIF (above about 5 to 10 means strong
+collinearity), and what happens to the Poisson fit if sports is added.
+
+```{r collinearity_pred, fig.width=9, fig.height=6}
+pred_mat <- function(r, with_sports = TRUE) {
+  d <- get_region(r)
+  X <- cbind(delegation = d$delegation, sports = log1p(d$n_sports), host = d$host, boycott = d$boycott_eff)
+  if (!with_sports) X <- X[, colnames(X) != "sports", drop = FALSE]
+  X[, apply(X, 2, sd) > 0, drop = FALSE]
+}
+
+cor_long <- bind_rows(lapply(regions, function(r) {
+  as.data.frame(as.table(cor(pred_mat(r)))) %>% mutate(region = r)
+})) %>% mutate(region = factor(region, levels = regions))
+ggplot(cor_long, aes(Var1, Var2, fill = Freq)) +
+  geom_tile(colour = "white") + geom_text(aes(label = sprintf("%.2f", Freq)), size = 3) +
+  scale_fill_gradient2(low = "#0085C7", mid = "white", high = "#DF0024", limits = c(-1, 1), name = "correlation") +
+  facet_wrap(~ region) +
+  labs(x = NULL, y = NULL, title = "Correlation of the predictors, by region") +
+  theme_minimal(base_size = 11) + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+
+```{r collinearity_vif}
+vif_fun <- function(X) {
+  X <- as.data.frame(X)
+  sapply(names(X), function(nm) 1 / (1 - summary(lm(reformulate(setdiff(names(X), nm), response = nm), data = X))$r.squared))
+}
+vif_tab <- bind_rows(lapply(regions, function(r) {
+  w  <- vif_fun(pred_mat(r, TRUE)); wo <- vif_fun(pred_mat(r, FALSE))
+  tibble(region = r, predictor = names(w), vif_with_sports = round(unname(w), 1),
+         vif_without_sports = round(unname(wo[names(w)]), 1),
+         cor_delegation_sports = round(cor(get_region(r)$delegation, log1p(get_region(r)$n_sports)), 2))
+}))
+vif_tab
+```
+
+The same check in the Poisson regression itself: the coefficient of delegation size and its standard error, with and without sports in the model.
+
+```{r collinearity_poisson}
+bind_rows(lapply(regions, function(r) {
+  d <- get_region(r)
+  d$sports <- log1p(d$n_sports)
+  keep <- xnames(d)
+  f0 <- reformulate(keep, response = "medals")
+  f1 <- reformulate(c(keep, "sports"), response = "medals")
+  m0 <- glm(f0, family = poisson(), data = d, offset = off)
+  m1 <- glm(f1, family = poisson(), data = d, offset = off)
+  c0 <- summary(m0)$coefficients["delegation", ]; c1 <- summary(m1)$coefficients
+  tibble(region = r,
+         deleg_est_without = c0[1], deleg_se_without = c0[2],
+         deleg_est_with = c1["delegation", 1], deleg_se_with = c1["delegation", 2],
+         se_ratio = c1["delegation", 2] / c0[2],
+         sports_est = c1["sports", 1], sports_se = c1["sports", 2])
+})) %>% mutate(across(where(is.numeric), ~ round(.x, 2)))
+```
+
+**Decision:** if delegation size and sports are strongly correlated (above about 0.8) and adding sports inflates the standard error of delegation size
+and makes the coefficients unstable (opposite signs), sports is left out. The model keeps delegation size, host and boycott.
+
+## Step 0. Trend: the series and their first difference
+
+Before modeling the error term we look at the mean of each series. A series with a trend does not have a constant mean, and the first
+difference $\nabla y_t = y_t - y_{t-1}$ removes it. Raw medals are used (no log, no +1).
+
+```{r diff_plot, fig.height=9, fig.width=9}
+diff_df <- rg %>% group_by(region) %>% arrange(Year) %>%
+  mutate(diff_medals = medals - lag(medals)) %>% ungroup()
+
+lev <- diff_df %>% transmute(region, Year, value = medals, panel = "Medals (level)")
+dif <- diff_df %>% filter(!is.na(diff_medals)) %>% transmute(region, Year, value = diff_medals, panel = "First difference of the medals")
+
+p_level_diff <- ggplot(bind_rows(lev, dif) %>% mutate(panel = factor(panel, levels = c("Medals (level)", "First difference of the medals"))),
+       aes(Year, value, color = region)) +
+  geom_hline(data = data.frame(panel = factor("First difference of the medals", levels = c("Medals (level)", "First difference of the medals")), y = 0),
+             aes(yintercept = y), linetype = 2, color = "grey60") +
+  geom_line(linewidth = 1) + geom_point(size = 1.5) +
+  facet_grid(region ~ panel, scales = "free_y") +
+  scale_color_manual(values = cols, guide = "none") +
+  labs(x = "Year", y = NULL, title = "Each region: level and first difference") +
+  theme_minimal(base_size = 11) + theme(strip.text.y = element_text(angle = 0))
+p_level_diff
+```
+
+Save this plot for the slides (transparent PNG; `outputs/` is in `.gitignore`):
+
+```{r save_level_diff}
+dir.create(file.path(root, "outputs"), showWarnings = FALSE)
+ggsave(file.path(root, "outputs", "ts_count_level_first_difference.png"), p_level_diff,
+       width = 9, height = 9, dpi = 300, bg = "transparent")
+```
+
+Tests and number of differences for each series (ADF: H0 unit root; KPSS: H0 stationary; stationary = ADF rejects and KPSS does not):
+
+```{r stat_tests}
+stat_tests <- bind_rows(lapply(regions, function(r) {
+  y <- get_region(r)$medals
+  bind_rows(lapply(list("level" = y, "first difference" = diff(y)), function(z) {
+    tibble(adf_p = tseries::adf.test(z)$p.value, kpss_p = tseries::kpss.test(z, null = "Level")$p.value)
+  }), .id = "series") %>% mutate(region = r, .before = 1)
+})) %>%
+  mutate(across(c(adf_p, kpss_p), ~ round(.x, 3)),
+         conclusion = case_when(adf_p < 0.05 & kpss_p >= 0.05 ~ "stationary",
+                                adf_p >= 0.05 & kpss_p < 0.05 ~ "not stationary",
+                                TRUE                          ~ "tests disagree"))
+stat_tests
+
+tibble(region = regions,
+       ndiffs_kpss = sapply(regions, function(r) forecast::ndiffs(get_region(r)$medals, test = "kpss")),
+       ndiffs_adf  = sapply(regions, function(r) forecast::ndiffs(get_region(r)$medals, test = "adf")))
+```
+
+(p-values are cut at 0.01 and 0.1 by the tests.) ACF and PACF of the first difference, to see the dependence left over:
+
+```{r acf_pacf_diff, fig.height=6}
+for (r in regions) {
+  dy <- diff(get_region(r)$medals)
+  par(mfrow = c(1, 2), mar = c(4, 4, 3, 1))
+  acf(dy,  lag.max = 8, main = paste(r, "- ACF, first difference"))
+  pacf(dy, lag.max = 8, main = paste(r, "- PACF, first difference"))
+}
+par(mfrow = c(1, 1))
+```
+
+**How this is used.** The count model of the next steps does not difference the response (a difference of counts is not a count). The trend
+is carried by the predictor delegation size, which grows with the medals, and the remaining dependence over time by $\varepsilon_t$.
+These plots and tests show where the mean is not constant and what dependence is left after differencing.
+
+## Step 1. Regular count regression (GLM), one per region
+
+Poisson regression without ARMA terms, as in the course. A predictor that never changes in a region is dropped
+(host in Africa, boycott in Oceania and in Africa after the structural zero).
+
+```{r glm_fit}
+xnames <- function(d) {
+  X <- cbind(delegation = d$delegation, host = d$host, boycott_eff = d$boycott_eff)
+  colnames(X)[apply(X, 2, sd) > 0]
+}
+glm_fits <- lapply(regions, function(r) {
+  d <- get_region(r); keep <- xnames(d)
+  f <- reformulate(keep, response = "medals")
+  fit <- glm(f, family = poisson(), data = d, offset = off)
+  fit
+})
+names(glm_fits) <- regions
+
+for (r in regions) { cat("\n==================== ", r, " ====================\n"); print(summary(glm_fits[[r]])$coefficients) }
+```
+
+### Is the Poisson enough? Dispersion
+
+Pearson $\chi^2/\text{df}$: about 1 for a Poisson; clearly above 1 means more variance than the Poisson allows (then
+use the negative binomial: `dist <- "NegBin"`). Ljung-Box on the Pearson residuals (H0: no autocorrelation).
+
+```{r dispersion}
+bind_rows(lapply(regions, function(r) {
+  f <- glm_fits[[r]]
+  pr <- residuals(f, type = "pearson")
+  tibble(region = r,
+         pearson_chisq_df = sum(pr^2) / df.residual(f),
+         p_ljung_pearson  = Box.test(pr, lag = 6, type = "Ljung-Box")$p.value,
+         lag1_acf         = acf(pr, plot = FALSE, lag.max = 1)$acf[2])
+})) %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+## Step 2. Dynamic regression: Poisson with ARMA errors (GLARMA)
+
+For each region, the models with $p \in \{0,1,2\}$ and $q \in \{0,1\}$ are fitted and the lowest AIC is kept. With
+$p = q = 0$ the model is the GLM of Step 1.
+
+```{r glarma_fit}
+glarma_aic <- function(f) {
+  ll <- if (!is.null(f$logLik)) as.numeric(f$logLik) else as.numeric(logLik(f))
+  -2 * ll + 2 * length(f$delta)
+}
+
+# Coefficients of a GLARMA fit read from its printed summary (blocks "GLARMA Coefficients" and "Linear Model Coefficients"),
+# so the table does not depend on the internal structure of the summary object.
+glarma_tab <- function(fit) {
+  ln <- capture.output(print(summary(fit)))
+  read_block <- function(header) {
+    i <- grep(header, ln, fixed = TRUE)
+    if (!length(i)) return(NULL)
+    rows <- list(); k <- i[1] + 2                      # skip the header and the column names
+    while (k <= length(ln) && nzchar(trimws(ln[k]))) {
+      tk <- strsplit(trimws(ln[k]), "\\s+")[[1]]
+      p <- if (length(tk) >= 6 && tk[5] == "<") 0 else suppressWarnings(as.numeric(tk[5]))
+      rows[[length(rows) + 1]] <- tibble(term = tk[1], est = as.numeric(tk[2]), se = as.numeric(tk[3]), p = p)
+      k <- k + 1
+    }
+    bind_rows(rows)
+  }
+  bind_rows(mutate(read_block("GLARMA Coefficients:"), block = "ARMA"),
+            mutate(read_block("Linear Model Coefficients:"), block = "regression"))
+}
+
+fit_glarma <- function(d, p, q) {
+  keep <- xnames(d)
+  X <- cbind(Intercept = 1, cbind(delegation = d$delegation, host = d$host, boycott_eff = d$boycott_eff)[, keep, drop = FALSE])
+  glarma(y = d$medals, X = X, offset = d$off, type = dist,
+         phiLags = if (p > 0) 1:p else NULL, thetaLags = if (q > 0) 1:q else NULL,
+         method = "FS", residuals = "Pearson")
+}
+
+orders <- expand.grid(p = 0:2, q = 0:1) %>% filter(!(p == 0 & q == 0))
+
+best <- lapply(regions, function(r) {
+  d <- get_region(r)
+  base <- glm_fits[[r]]
+  cand <- list(list(p = 0, q = 0, fit = base, aic = AIC(base)))
+  for (i in seq_len(nrow(orders))) {
+    f <- tryCatch(fit_glarma(d, orders$p[i], orders$q[i]), error = function(e) NULL)
+    if (!is.null(f)) cand[[length(cand) + 1]] <- list(p = orders$p[i], q = orders$q[i], fit = f, aic = glarma_aic(f))
+  }
+  aics <- sapply(cand, `[[`, "aic")
+  list(region = r, cand = cand, best = cand[[which.min(aics)]])
+})
+names(best) <- regions
+
+order_tab <- bind_rows(lapply(best, function(b) tibble(
+  region = b$region,
+  chosen = paste0("GLARMA(p=", b$best$p, ", q=", b$best$q, ")"),
+  AIC_chosen = round(b$best$aic, 1),
+  AIC_plain_glm = round(b$cand[[1]]$aic, 1))))
+order_tab
+```
+
+AIC of the Poisson GLM and of the chosen model should be read as a guide only: when no ARMA term lowers the AIC the chosen model is
+the GLM and the regular and dynamic regressions are the same.
+
+```{r glarma_coefs}
+for (r in regions) {
+  b <- best[[r]]$best
+  cat("\n==================== ", r, ": ", ifelse(b$p + b$q == 0, "GLM (no ARMA terms)", paste0("GLARMA(", b$p, ",", b$q, ")")), " ====================\n")
+  if (b$p + b$q == 0) print(round(summary(b$fit)$coefficients, 4)) else print(summary(b$fit))
+}
+```
+
+### Regular Poisson vs dynamic Poisson, by region
+
+The same predictors with and without the ARMA term $\varepsilon_t$: estimates, standard errors and p-values. For the regions where the AIC chose
+no ARMA terms the two columns are the same model. The estimates are on the log scale; $e^{\hat\beta}$ is the ratio of expected medals.
+
+```{r side_by_side}
+side <- bind_rows(lapply(regions, function(r) {
+  cf <- summary(glm_fits[[r]])$coefficients
+  reg <- tibble(term = make.names(sub("(Intercept)", "Intercept", rownames(cf), fixed = TRUE)),
+                est_regular = cf[, 1], se_regular = cf[, 2], p_regular = cf[, 4])
+  b <- best[[r]]$best
+  if (b$p + b$q > 0) {
+    g <- glarma_tab(b$fit)
+    dyn <- g %>% mutate(term = make.names(term)) %>% select(term, est_dynamic = est, se_dynamic = se, p_dynamic = p)
+    out <- full_join(reg, dyn, by = "term")          # ARMA terms (phi, theta) appear with no regular value
+  } else {
+    out <- reg %>% mutate(est_dynamic = est_regular, se_dynamic = se_regular, p_dynamic = p_regular)
+  }
+  out %>% mutate(region = r, model = ifelse(b$p + b$q == 0, "GLM (no ARMA)", paste0("GLARMA(", b$p, ",", b$q, ")")), .before = 1)
+}))
+side %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+### R summary: regular Poisson vs dynamic Poisson (for the slides)
+
+The complete `summary` of both models for a region, to copy side by side (regular Poisson on the left, dynamic Poisson on the right).
+Change `show_region` to see another region (only regions with ARMA terms have a different dynamic model: Europe, Asia, Africa, Oceania).
+
+```{r r_summary}
+show_region <- "Asia"
+cat("===== Regular Poisson regression (GLM):", show_region, "=====\n")
+print(summary(glm_fits[[show_region]]))
+b_show <- best[[show_region]]$best
+cat("\n===== Dynamic Poisson regression:", show_region, "- ARMA(", b_show$p, ",", b_show$q, ") =====\n", sep = "")
+print(summary(b_show$fit))
+```
+
+### Residual diagnostics by region
+
+For each region, the Pearson residuals of the chosen model in the layout of `checkresiduals`: residuals over time (top), their ACF
+(bottom left) and their histogram with a normal curve (bottom right). The title has the region, the model and the Ljung-Box p-value of the
+residuals (lag 6, degrees of freedom reduced by the number of ARMA terms; H0: no autocorrelation). The independence of the residuals is the
+main assumption of the model (see the Model section).
+
+```{r pearson_helper}
+pearson_res <- function(b) {
+  f <- b$fit
+  if (b$p + b$q == 0) residuals(f, type = "pearson") else as.numeric(f$residuals)
+}
+
+# three panels in the layout of checkresiduals: residuals, ACF, histogram with normal curve
+check_panel <- function(res, x, xlab, title) {
+  res <- as.numeric(res)
+  p1 <- ggplot(data.frame(x = x, res = res), aes(x, res)) +
+    geom_hline(yintercept = 0, linetype = 2, color = "grey60") + geom_line() + geom_point(size = 1.5) +
+    labs(x = xlab, y = "Pearson residual", title = "Residuals") + theme_minimal(base_size = 11)
+  p2 <- forecast::ggAcf(res, lag.max = 8) + labs(title = "ACF of residuals") + theme_minimal(base_size = 11)
+  p3 <- ggplot(data.frame(res = res), aes(res)) +
+    geom_histogram(aes(y = after_stat(density)), bins = 8, fill = "grey80", color = "white") +
+    stat_function(fun = dnorm, args = list(mean = mean(res), sd = sd(res)), color = "red") +
+    labs(x = "residuals", y = "density", title = "Histogram of residuals") + theme_minimal(base_size = 11)
+  gridExtra::arrangeGrob(p1, p2, p3, layout_matrix = rbind(c(1, 1), c(2, 3)),
+    top = textGrob(title, gp = gpar(fontsize = 13, fontface = "bold")))
+}
+
+check_plot <- function(r) {
+  b <- best[[r]]$best
+  res <- as.numeric(pearson_res(b))
+  model <- ifelse(b$p + b$q == 0, "regular Poisson (no ARMA terms)", paste0("GLARMA(", b$p, ",", b$q, ")"))
+  pl <- Box.test(res, lag = 6, type = "Ljung-Box", fitdf = b$p + b$q)$p.value
+  check_panel(res, get_region(r)$Year, "Year", sprintf("Residuals: %s - %s - Ljung-Box p = %.3f", r, model, pl))
+}
+```
+
+```{r checkres, fig.height=5.5, fig.width=9}
+for (r in regions) { grid.newpage(); grid.draw(check_plot(r)) }
+```
+
+Save one PNG per region for the slides (`outputs/` is in `.gitignore`):
+
+```{r save_checkres}
+dir.create(file.path(root, "outputs"), showWarnings = FALSE)
+for (r in regions) {
+  ggsave(file.path(root, "outputs", paste0("ts_count_residuals_", gsub("[^A-Za-z]", "_", r), ".png")),
+         check_plot(r), width = 9, height = 5.5, dpi = 300, bg = "white")
+}
+```
+
+
+
+Tests on the residuals: Ljung-Box on the Pearson residuals of the chosen model (H0: no autocorrelation) and on the plain GLM.
+
+```{r resid_tests}
+bind_rows(lapply(regions, function(r) {
+  b <- best[[r]]$best; res <- pearson_res(b); k <- 6
+  tibble(region = r, model = ifelse(b$p + b$q == 0, "GLM", paste0("GLARMA(", b$p, ",", b$q, ")")),
+         p_ljung_chosen = Box.test(res, lag = k, type = "Ljung-Box", fitdf = b$p + b$q)$p.value,
+         p_ljung_glm    = Box.test(residuals(glm_fits[[r]], type = "pearson"), lag = k, type = "Ljung-Box")$p.value,
+         largest_resid_year = get_region(r)$Year[which.max(abs(res))])
+})) %>% mutate(across(starts_with("p_"), ~ round(.x, 3)))
+```
+
+### Table for the slide: ARMA order, AIC and Ljung-Box by region
+
+One row per region: the GLARMA $(p, q)$ chosen by AIC, its AIC (and the AIC of the regular Poisson for comparison), and the Ljung-Box test
+on the Pearson residuals of the regular Poisson and of the chosen model (H0: no autocorrelation; p above 0.05 means no evidence of dependence).
+The same test is used for both models so that the p-values are comparable.
+
+```{r slide_table}
+slide_tab <- bind_rows(lapply(regions, function(r) {
+  b <- best[[r]]$best; res <- pearson_res(b); k <- 6
+  tibble(Region = r,
+         `GLARMA (p,q)` = paste0("(", b$p, ",", b$q, ")"),
+         `AIC chosen` = round(b$aic, 1),
+         `AIC regular Poisson` = round(best[[r]]$cand[[1]]$aic, 1),
+         `Ljung-Box p, regular Poisson` = round(Box.test(residuals(glm_fits[[r]], type = "pearson"), lag = k, type = "Ljung-Box")$p.value, 3),
+         `Ljung-Box p, final model` = round(Box.test(res, lag = k, type = "Ljung-Box", fitdf = b$p + b$q)$p.value, 3))
+}))
+slide_tab
+```
+
+
+## Step 3. One dynamic count regression for all regions (region as a predictor)
+
+One model for the six series pooled in one table (114 observations), with Region as a categorical predictor (Europe is the baseline) and common slopes.
+The regular Poisson regression and the dynamic one are
+
+$$
+\begin{aligned}
+\text{Regular:}\quad & y_t \sim \text{Poisson}(\lambda_t), \qquad \log\lambda_t = \beta_0 + \beta_1\,\text{Region}_t + \beta_2 \log(1 + \text{delegation}_t) + \beta_3\,\text{host}_t + \beta_4\,\text{boycott}_t,\\[4pt]
+\text{Dynamic:}\quad & y_t \mid \text{past} \sim \text{Poisson}(\lambda_t), \qquad \log\lambda_t = \beta_0 + \beta_1\,\text{Region}_t + \beta_2 \log(1 + \text{delegation}_t) + \beta_3\,\text{host}_t + \beta_4\,\text{boycott}_t + \varepsilon_t,
+\end{aligned}
+$$
+
+where $\varepsilon_t \sim \text{ARMA}(p,q)$ with innovation $\eta_t = (y_t - \lambda_t)/\sqrt{\lambda_t}$, and Region has five dummy variables
+(Russia / USSR, Asia, Africa, Oceania, Americas), so $\beta_1\,\text{Region}_t$ stands for $\sum_{r}\beta_{1r}\,\mathbb{1}(\text{Region}_t = r)$.
+
+The first Games of a region follow the last Games of the previous one in the pooled table (5 joints in 114 points), and the
+slopes are assumed equal for every region.
+
+```{r pooled}
+pool <- rg %>% arrange(region, Year)
+Xp <- model.matrix(~ region + delegation + host + boycott_eff, data = pool)
+colnames(Xp) <- make.names(colnames(Xp))
+
+glm_pool <- glm(medals ~ region + delegation + host + boycott_eff, family = poisson(), data = pool, offset = off)
+cat("Pooled Poisson: Pearson chi-square / df =", round(sum(residuals(glm_pool, type = "pearson")^2) / df.residual(glm_pool), 2), "\n")
+
+cand_pool <- list(list(p = 0, q = 0, fit = glm_pool, aic = AIC(glm_pool)))
+for (i in seq_len(nrow(orders))) {
+  f <- tryCatch(glarma(y = pool$medals, X = Xp, offset = pool$off, type = dist,
+                       phiLags = if (orders$p[i] > 0) 1:orders$p[i] else NULL,
+                       thetaLags = if (orders$q[i] > 0) 1:orders$q[i] else NULL,
+                       method = "FS", residuals = "Pearson"), error = function(e) NULL)
+  if (!is.null(f)) cand_pool[[length(cand_pool) + 1]] <- list(p = orders$p[i], q = orders$q[i], fit = f, aic = glarma_aic(f))
+}
+best_pool <- cand_pool[[which.min(sapply(cand_pool, `[[`, "aic"))]]
+
+tibble(model = sapply(cand_pool, function(b) paste0("p=", b$p, ", q=", b$q)),
+       AIC = round(sapply(cand_pool, `[[`, "aic"), 1)) %>% arrange(AIC)
+cat("Chosen: p =", best_pool$p, ", q =", best_pool$q, "\n")
+```
+
+```{r pooled_summary}
+if (best_pool$p + best_pool$q == 0) print(summary(best_pool$fit)$coefficients) else print(summary(best_pool$fit))
+```
+
+R summary of the regular Poisson regression for all regions (to put next to the dynamic summary above on the slide):
+
+```{r pooled_glm_summary}
+print(summary(glm_pool))
+```
+
+The stacked series as the model sees it: the observed medals (black) and the fitted values of the regular and the dynamic Poisson, one region after the other.
+The dotted lines are the joints between regions. The ARMA part uses the previous Games as if they belonged to the same series, so the first Games of each region
+is the weak point of this model.
+
+```{r pooled_fit_plot, fig.height=5, fig.width=10}
+fit_dyn <- if (best_pool$p + best_pool$q == 0) fitted(glm_pool) else as.numeric(best_pool$fit$fitted.values)
+plot_df <- bind_rows(
+  tibble(obs = seq_len(nrow(pool)), region = pool$region, medals = pool$medals, series = "Observed"),
+  tibble(obs = seq_len(nrow(pool)), region = pool$region, medals = as.numeric(fitted(glm_pool)), series = "Regular Poisson"),
+  tibble(obs = seq_len(nrow(pool)), region = pool$region, medals = fit_dyn, series = "Dynamic Poisson"))
+joints <- which(diff(as.integer(pool$region)) != 0) + 0.5
+p_stack <- ggplot(plot_df, aes(obs, medals, color = series, linetype = series)) +
+  geom_vline(xintercept = joints, linetype = 3, color = "grey60") +
+  geom_line(linewidth = 0.9) +
+  scale_color_manual(values = c(Observed = "black", `Regular Poisson` = "#0085C7", `Dynamic Poisson` = "#DF0024"), name = NULL) +
+  scale_linetype_manual(values = c(Observed = "solid", `Regular Poisson` = "dashed", `Dynamic Poisson` = "solid"), name = NULL) +
+  scale_x_continuous(breaks = (c(0, joints) + c(joints, nrow(pool))) / 2, labels = levels(pool$region)) +
+  labs(x = NULL, y = "Medals", title = "Stacked series (6 regions x 19 Games): observed and fitted") +
+  theme_minimal(base_size = 12) + theme(legend.position = "bottom")
+p_stack
+dir.create(file.path(root, "outputs"), showWarnings = FALSE)
+ggsave(file.path(root, "outputs", "ts_count_stacked_observed_fitted.png"), p_stack, width = 10, height = 5, dpi = 300, bg = "transparent")
+```
+
+Test of the full model for the regular Poisson (all regions): the likelihood ratio test compares the model with all predictors against the model with only the intercept
+(H0: all the slopes and region effects are zero), and the Wald tests are the z values of the summary above (one per coefficient). For the dynamic model the summary
+printed above has its own "LRT and Wald Test", but that one tests the ARMA terms against the regular Poisson, not the full model.
+
+```{r pooled_lrt}
+glm_null <- glm(medals ~ 1, family = poisson(), data = pool, offset = off)
+lrt_full <- anova(glm_null, glm_pool, test = "Chisq")
+lrt_full
+cat("LRT statistic (null deviance - residual deviance) =", round(glm_pool$null.deviance - glm_pool$deviance, 1),
+    "on", glm_pool$df.null - glm_pool$df.residual, "df, p =",
+    format.pval(pchisq(glm_pool$null.deviance - glm_pool$deviance, glm_pool$df.null - glm_pool$df.residual, lower.tail = FALSE)), "\n")
+```
+
+```{r pooled_diag, fig.height=5.5, fig.width=9}
+res_glm <- residuals(glm_pool, type = "pearson")
+res_dyn <- pearson_res(best_pool)
+p_glm <- Box.test(res_glm, lag = 10, type = "Ljung-Box")$p.value
+p_dyn <- Box.test(res_dyn, lag = 10, type = "Ljung-Box", fitdf = best_pool$p + best_pool$q)$p.value
+stack_x <- seq_along(res_glm)   # 6 regions x 19 Games, one after the other
+
+g_glm <- check_panel(res_glm, stack_x, "Stacked observation (6 x 19)",
+                     sprintf("Residuals: all regions, regular Poisson - Ljung-Box p = %.3f", p_glm))
+g_dyn <- check_panel(res_dyn, stack_x, "Stacked observation (6 x 19)",
+                     sprintf("Residuals: all regions, dynamic Poisson GLARMA(%d,%d) - Ljung-Box p = %.3f", best_pool$p, best_pool$q, p_dyn))
+grid.newpage(); grid.draw(g_glm)
+grid.newpage(); grid.draw(g_dyn)
+
+dir.create(file.path(root, "outputs"), showWarnings = FALSE)
+ggsave(file.path(root, "outputs", "ts_count_residuals_all_regions_regular.png"), g_glm, width = 9, height = 5.5, dpi = 300, bg = "white")
+ggsave(file.path(root, "outputs", "ts_count_residuals_all_regions_dynamic.png"), g_dyn, width = 9, height = 5.5, dpi = 300, bg = "white")
+
+tibble(model = c("Regular (GLM)", "Dynamic"), p_ljung = round(c(p_glm, p_dyn), 3))
+```
+
+
+Regular vs dynamic coefficients (same model with and without ARMA terms; if the errors are autocorrelated the regular
+standard errors are too small):
+
+```{r pooled_compare}
+cf_glm <- summary(glm_pool)$coefficients
+tab <- tibble(term = make.names(sub("(Intercept)", "Intercept", rownames(cf_glm), fixed = TRUE)),
+              est_regular = cf_glm[, 1], se_regular = cf_glm[, 2], p_regular = cf_glm[, 4])
+if (best_pool$p + best_pool$q > 0) {
+  g <- glarma_tab(best_pool$fit)
+  tab_dyn <- g %>% mutate(term = make.names(term)) %>% select(term, est_dynamic = est, se_dynamic = se, p_dynamic = p)
+  tab <- full_join(tab, tab_dyn, by = "term")
+}
+tab %>% mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
