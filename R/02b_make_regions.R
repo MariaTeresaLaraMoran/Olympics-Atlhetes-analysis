@@ -82,12 +82,15 @@ add_region <- function(path) {
   y
 }
 ag <- add_region("data/processed/athlete_games.csv")
-cg <- add_region("data/processed/country_games.csv")
+f_cg <- "data/processed/country_games.csv"   # optional: only if the country table exists
+cg <- if (file.exists(f_cg)) add_region(f_cg) else NULL
 
 cat("\nCountry codes per region:\n")
 print(count(noc_region, region))
 cat("\nAthlete-Games per region:\n")
 print(count(ag, region))
-cat("\nMedals (country-Games table) per region:\n")
-print(cg |> group_by(region) |> summarise(country_games = n(), medals = sum(medals)))
+if (!is.null(cg)) {
+  cat("\nMedals (country-Games table) per region:\n")
+  print(cg |> group_by(region) |> summarise(country_games = n(), medals = sum(medals)))
+}
 cat("\nWrote data/processed/noc_regions_rings.csv (with a `check` column for judgment calls)\n")
