@@ -528,3 +528,133 @@ resid_tests <- bind_rows(lapply(fits, function(f) {
 }))
 resid_tests %>% mutate(across(c(mean_resid, starts_with("p_")), ~ round(.x, 3)))
 ```
+
+### Residual plot and ACF, all six regions (for the slides)
+
+The same two plots for every region: the residuals over time (left) and their ACF (right). They are the residuals of the model in the
+table of Step 4: ARIMA errors for Asia, Africa and Russia / USSR, and the plain regression (ARIMA(0,0,0) errors, the same
+fit as `lm`) for Europe, Oceania and Americas. With 19 Games, spikes inside the 95% bands are noise.
+
+```{r resid_acf_six, fig.height=11, fig.width=9}
+resid_acf_six <- function() {
+  op <- par(mfrow = c(6, 2), mar = c(4, 4, 3, 1)); on.exit(par(op))
+  for (r in regions) {
+    res <- residuals(fits[[r]]$arima)
+    ord <- paste0("ARIMA(", paste(arimaorder(fits[[r]]$arima)[1:3], collapse = ","), ") errors")
+    plot(as.numeric(res), type = "o", pch = 19, main = paste0(r, " - residuals (", ord, ")"),
+         xlab = "Games index (1 = 1952)", ylab = "")
+    abline(h = 0, lty = 2)
+    acf(res, lag.max = 8, main = paste(r, "- ACF of the residuals"))
+  }
+}
+resid_acf_six()
+```
+
+```{r save_resid_acf_six}
+dir.create(file.path(root, "outputs"), showWarnings = FALSE)
+png(file.path(root, "outputs", "ts_residuals_acf_six_regions.png"), width = 9, height = 11,
+    units = "in", res = 300, bg = "transparent")
+resid_acf_six()
+invisible(dev.off())
+```
+
+## Step 5. One dynamic regression for all regions (region as a predictor)
+
+Instead of one model per region, a single model for the six series stacked one after the other (6 regions x 19 Games = 114
+observations), with region as a categorical predictor (reference: Europe):
+
+$$
+\log(y'_{rt}) = \beta_0 + \gamma_r + \beta_1\,\text{delegation size}_{rt} + \beta_2\,\text{host}_{rt} + \beta_3\,\text{boycott}_{rt} + \varepsilon_{rt},
+$$
+
+where $\gamma_r$ is the difference of region $r$ with Europe (five dummy variables) and the slopes $\beta_1$ to $\beta_3$ are the same for every
+region. The errors $\varepsilon$ follow an ARIMA($p$, 0, $q$) chosen by `auto.arima` (AICc). We use $d = 0$: the region
+dummies are constant within each region and would not make sense differenced. Russia / USSR, which needed $d = 1$ alone, is the exception
+this model cannot handle.
+
+Two caveats for slide 12. (1) The ARIMA part treats the 114 observations as one series, so the first Games of a region follows the last
+Games of the previous one; with 5 joints in 114 points the effect on the estimates is small, but the ACF is not exact. (2) A common slope and a
+common error variance are assumptions: the table of residual standard deviation by region checks the second.
+
+```{r pooled_fit}
+pool <- rg %>% arrange(region, Year) %>%
+  mutate(logy = log1p(medals), delegation = log1p(n_athletes))
+
+X_pool <- model.matrix(~ region + delegation + host + boycott, data = pool)[, -1]
+colnames(X_pool) <- make.names(colnames(X_pool))
+y_pool <- ts(pool$logy, start = 1, frequency = 1)
+
+# (a) regular regression (OLS)
+lm_pool <- lm(logy ~ region + delegation + host + boycott, data = pool)
+
+# (b) dynamic regression: ARIMA(p,0,q) errors chosen by AICc
+auto_pool  <- auto.arima(y_pool, d = 0, xreg = X_pool, ic = "aicc", seasonal = FALSE)
+ord_pool   <- arimaorder(auto_pool)[1:3]
+arima_pool <- Arima(y_pool, order = ord_pool, xreg = X_pool, include.mean = TRUE)   # intercept kept (beta_0)
+plain_pool <- Arima(y_pool, order = c(0, 0, 0), xreg = X_pool, include.mean = TRUE)   # same as lm
+
+cat("auto.arima on the errors of the pooled model: ARIMA(", paste(ord_pool, collapse = ","), ")\n", sep = "")
+tibble(model = c("Regular regression (ARIMA(0,0,0) errors)", paste0("Dynamic regression, ARIMA(", paste(ord_pool, collapse = ","), ") errors")),
+       AICc = round(c(plain_pool$aicc, arima_pool$aicc), 1),
+       sigma2 = round(c(plain_pool$sigma2, arima_pool$sigma2), 4))
+```
+
+### Residuals of the pooled regression
+
+If the regular regression leaves autocorrelated errors, that is the ARIMA structure the dynamic regression models. Breusch-Godfrey for
+the regular regression and Ljung-Box for the dynamic one (p above 0.05: no evidence of autocorrelation left):
+
+```{r pooled_tests}
+bg_pool <- NULL
+invisible(capture.output(bg_pool <- checkresiduals(lm_pool, plot = FALSE)))
+fitdf_pool <- arima_pool$arma[1] + arima_pool$arma[2]
+tibble(model = c("Regular regression", "Dynamic regression"),
+       test   = c("Breusch-Godfrey", "Ljung-Box"),
+       p_value = round(c(bg_pool$p.value,
+                         Box.test(residuals(arima_pool), lag = 10, type = "Ljung-Box", fitdf = fitdf_pool)$p.value), 3))
+```
+
+```{r pooled_resid_plot, fig.height=7, fig.width=9}
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+plot(as.numeric(residuals(plain_pool)), type = "o", pch = 19, main = "Regular regression - residuals",
+     xlab = "Stacked observation (6 x 19)", ylab = ""); abline(h = 0, lty = 2)
+acf(residuals(plain_pool), lag.max = 12, main = "Regular regression - ACF")
+plot(as.numeric(residuals(arima_pool)), type = "o", pch = 19, main = "Dynamic regression - residuals",
+     xlab = "Stacked observation (6 x 19)", ylab = ""); abline(h = 0, lty = 2)
+acf(residuals(arima_pool), lag.max = 12, main = "Dynamic regression - ACF")
+par(mfrow = c(1, 1))
+```
+
+Check by region (the ACF above mixes the six series): standard deviation of the residuals and lag-1 autocorrelation of the residuals
+of the regular regression within each region.
+
+```{r pooled_by_region}
+pool %>% mutate(res_plain = as.numeric(residuals(plain_pool)), res_dyn = as.numeric(residuals(arima_pool))) %>%
+  group_by(region) %>%
+  summarise(sd_resid_regular = sd(res_plain), sd_resid_dynamic = sd(res_dyn),
+            lag1_acf_regular = acf(res_plain, plot = FALSE, lag.max = 1)$acf[2],
+            lag1_acf_dynamic = acf(res_dyn,   plot = FALSE, lag.max = 1)$acf[2]) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+### Regular vs dynamic regression (for slide 12)
+
+Coefficients, standard errors and p-values of the same model with and without ARIMA errors. If the errors are autocorrelated, the standard errors of the
+regular regression are too small and the p-values too optimistic.
+
+```{r pooled_compare}
+coef_tab <- function(f, tag) {
+  cf <- coef(f); se <- sqrt(diag(vcov(f)))
+  tibble(term = names(cf), est = cf, se = se, p = 2 * pnorm(-abs(cf / se))) %>%
+    filter(!grepl("^ar|^ma", term)) %>%
+    rename_with(~ paste0(.x, "_", tag), c(est, se, p))
+}
+left_join(coef_tab(plain_pool, "regular"), coef_tab(arima_pool, "dynamic"), by = "term") %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+```
+
+```{r pooled_arma_terms}
+# the ARMA coefficients of the errors (empty if auto.arima chose ARIMA(0,0,0))
+arma_cf <- coef(arima_pool)[grepl("^ar|^ma", names(coef(arima_pool)))]
+if (length(arma_cf)) round(arma_cf, 3) else "auto.arima chose no ARMA terms (0,0,0): the regular and dynamic regressions are the same."
+```
