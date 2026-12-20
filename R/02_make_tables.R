@@ -19,9 +19,12 @@ noc <- read_csv(f_noc, show_col_types = FALSE)
 cat("Kaggle rows read (1896-2016):", nrow(ev), "\n")
 
 # Optional extension: Winter 2018 and 2022, Summer 2020 and 2024
-# Prefer the repaired extension (R/01b_fix_medals_olympedia.R) if it exists
-f_ext_fixed <- file.path(path_raw, "athlete_events_2018_2024_fixed.csv")
-f_ext <- if (file.exists(f_ext_fixed)) f_ext_fixed else file.path(path_raw, "athlete_events_2018_2024.csv")
+# Prefer the extension with repaired athlete IDs (R/01c_link_athlete_ids.R), then the one with
+# repaired medals (R/01b_fix_medals_olympedia.R), then the original
+f_ext_fixed  <- file.path(path_raw, "athlete_events_2018_2024_fixed.csv")
+f_ext_linked <- file.path(path_raw, "athlete_events_2018_2024_linked.csv")   # athlete IDs repaired by R/01c_link_athlete_ids.R
+f_ext <- if (file.exists(f_ext_linked)) f_ext_linked else
+         if (file.exists(f_ext_fixed))  f_ext_fixed  else file.path(path_raw, "athlete_events_2018_2024.csv")
 if (include_extension) {
   if (file.exists(f_ext)) {
     ext <- read_csv(f_ext, show_col_types = FALSE)
@@ -163,11 +166,17 @@ career <- appearances %>%
             total_gold = sum(n_gold), total_silver = sum(n_silver),
             total_bronze = sum(n_bronze), .groups = "drop")
 
+latam_noc <- c("ARG", "BOL", "BRA", "CHI", "COL", "CRC", "CUB", "DOM", "ECU", "ESA", "GUA",
+               "HAI", "HON", "MEX", "NCA", "PAN", "PAR", "PER", "PUR", "URU", "VEN")
+
 survival_athletes <- career %>%
   left_join(debut, by = "ID") %>%
   left_join(main_sport, by = "ID") %>%
   left_join(select(noc, NOC, region), by = c("debut_noc" = "NOC")) %>%
   mutate(
+    # Latin America = Spanish, Portuguese and French speaking countries of the Americas (IOC codes)
+    latam         = as.integer(debut_noc %in% latam_noc),
+    latam_group   = ifelse(latam == 1, "Latin America", "Other countries"),
     total_medals  = total_gold + total_silver + total_bronze,
     medalist_ever = as.integer(total_medals > 0),
     exit_inferred = last_year <= last_obs_year - followup_years,

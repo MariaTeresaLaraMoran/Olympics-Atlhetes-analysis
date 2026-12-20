@@ -20,3 +20,7 @@ outputs/*
 
 # Knitted reports
 reports/*.html
+
+# Survival analysis data (re-created by R/01c_link_athlete_ids.R and R/02_make_tables.R)
+data/raw/athlete_events_2018_2024_fixed.csv
+data/raw/athlete_events_2018_2024_linked.csv

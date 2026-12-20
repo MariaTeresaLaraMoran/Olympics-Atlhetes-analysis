@@ -1,0 +1,330 @@
+---
+title: "Survival analysis: how long do Olympic careers last? Women vs men"
+author: "Teresa"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 5, dpi = 120)
+pkgs <- c("dplyr", "readr", "tidyr", "ggplot2", "survival", "knitr")
+miss <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+if (length(miss)) install.packages(miss)
+suppressPackageStartupMessages({
+  library(dplyr); library(readr); library(tidyr)
+  library(ggplot2); library(survival); library(knitr)
+})
+
+# Find the project root whether the file is run from the project or from reports/
+root <- if (dir.exists("data/processed")) "." else if (dir.exists("../data/processed")) ".." else
+  stop("Open the project from the .Rproj file (data/processed not found).")
+```
+
+## What this file does
+
+Kaplan-Meier curves and the log-rank test to compare women and men, first for all sports and then for
+artistic gymnastics only. Nothing is saved to `outputs/` here; the PNG and CSV versions are made by `R/03_survival.R`.
+
+Table: `data/processed/survival_athletes.csv` (made by `R/02_make_tables.R`, after `R/01c_link_athlete_ids.R`).
+
+## Data
+
+One row per athlete.
+
+* **time** (`time_years`): years from the athlete's first Games until the exit. Games are every 4 years, so time takes the
+  values 4, 8, 12, ...
+* **event** (`status`): 1 if the athlete left the Olympics, 0 if still possibly competing when the data end (censored).
+* An athlete is counted as having left when the last Games is 2016 or earlier: eight years (two Games) without
+  returning. Later careers are censored at 2024, because they may not be over.
+* **group**: `Sex` (F, M). Artistic gymnastics is `debut_sport == "Gymnastics"`; rhythmic gymnastics and trampolining are
+  separate sports in the data and are not included.
+
+### Repair of the athlete IDs (2016 to 2020)
+
+In the 2018-2024 extension many returning athletes had received a new ID (names spelled differently), so their careers seemed to
+end in 2016 and restart in 2020. `R/01c_link_athlete_ids.R` links them (same sex, country, birth year and name, one-to-one
+matches only) and separates 134 IDs shared by two different people. Share of the athletes of one Games who also
+compete at the next one:
+
+```{r return_share}
+tibble::tribble(
+  ~Games,                    ~Before, ~After,
+  "Summer 2012 to 2016",      0.345,  0.345,
+  "Summer 2016 to 2020",      0.142,  0.267,
+  "Summer 2020 to 2024",      0.357,  0.357,
+  "Winter 2014 to 2018",      0.217,  0.350
+) %>% kable(caption = "Return to the next Games, before and after the repair (printed by R/01c_link_athlete_ids.R)")
+```
+
+The Summer 2016 to 2020 value is still below the usual 0.33-0.35 because the Tokyo Games were postponed.
+
+```{r data}
+sa <- read_csv(file.path(root, "data", "processed", "survival_athletes.csv"), show_col_types = FALSE)
+if (!"latam" %in% names(sa)) stop("Run Rscript R/02_make_tables.R first: survival_athletes.csv has no latam column.")
+sa <- sa %>%
+  filter(Sex %in% c("F", "M"), !is.na(time_years)) %>%
+  mutate(Sex = factor(Sex, levels = c("F", "M"), labels = c("Women", "Men")))
+
+groups <- list("All sports"          = sa,
+               "Artistic gymnastics" = filter(sa, debut_sport == "Gymnastics"))
+
+tibble(group = names(groups),
+       athletes = sapply(groups, nrow),
+       women = sapply(groups, function(d) sum(d$Sex == "Women")),
+       men   = sapply(groups, function(d) sum(d$Sex == "Men")),
+       exits = sapply(groups, function(d) sum(d$status)),
+       censored = sapply(groups, function(d) sum(d$status == 0))) %>%
+  kable(caption = "Athletes in each analysis")
+```
+
+## Method
+
+**Kaplan-Meier.** $\hat S(t)$ is the estimated share of athletes still competing $t$ years after their first Games:
+
+$$
+\hat S(t) = \prod_{t_i \le t}\left(1 - \frac{d_i}{n_i}\right),
+$$
+
+where $d_i$ is the number of athletes who leave at time $t_i$ and $n_i$ the number still at risk just before $t_i$.
+Censored athletes stay in $n_i$ until their censoring time and then drop out.
+
+**Log-rank test.** $H_0$: women and men have the same survival curve, $S_F(t) = S_M(t)$ for all $t$. At each exit time the
+expected number of women exits is $E_i = d_i\, n_{F,i}/n_i$ and the statistic is
+
+$$
+\chi^2 = \frac{\left(\sum_i (d_{F,i} - E_i)\right)^2}{\sum_i V_i} \;\sim\; \chi^2_1 \text{ under } H_0 .
+$$
+
+If women leave less often than expected, their curve is above the men's curve.
+
+## All sports
+
+```{r fit_all}
+fit_all <- survfit(Surv(time_years, status) ~ Sex, data = groups[["All sports"]])
+lr_all  <- survdiff(Surv(time_years, status) ~ Sex, data = groups[["All sports"]])
+```
+
+```{r plot_functions}
+sex_colors <- c(Women = "#DF0024", Men = "#0085C7")
+
+km_plot <- function(fit, lr, title) {
+  st  <- rep(names(fit$strata), fit$strata)
+  cur <- tibble(Sex = sub("Sex=", "", st), time = fit$time, surv = fit$surv,
+                lo = fit$lower, hi = fit$upper)
+  cur <- bind_rows(tibble(Sex = unique(cur$Sex), time = 0, surv = 1, lo = 1, hi = 1), cur) %>%
+    mutate(Sex = factor(Sex, levels = c("Women", "Men")))
+  p <- 1 - pchisq(lr$chisq, df = 1)
+  ptxt <- ifelse(p < 0.0001, "log-rank p < 0.0001", paste0("log-rank p = ", format(round(p, 3), nsmall = 3)))
+  ggplot(cur, aes(time, surv, color = Sex, fill = Sex)) +
+    geom_ribbon(aes(ymin = lo, ymax = hi), stat = "identity", alpha = 0.15, color = NA) +
+    geom_step(linewidth = 1.2) +
+    scale_color_manual(values = sex_colors, name = NULL) +
+    scale_fill_manual(values = sex_colors, name = NULL) +
+    scale_x_continuous(breaks = seq(0, 40, 4)) +
+    scale_y_continuous(labels = scales::percent) +
+    coord_cartesian(xlim = c(0, 40), ylim = c(0, 1)) +
+    annotate("text", x = 38, y = 0.95, label = ptxt, hjust = 1, size = 4) +
+    labs(x = "Years since the first Games", y = "Share still competing", title = title) +
+    theme_minimal(base_size = 13) + theme(legend.position = "bottom")
+}
+
+km_table <- function(fit, times = c(4, 8, 12, 16)) {
+  sm <- summary(fit, times = times, extend = TRUE)
+  tibble(Sex = sub("Sex=", "", as.character(sm$strata)), years = sm$time,
+         still_competing = round(sm$surv, 3),
+         lower_95 = round(sm$lower, 3), upper_95 = round(sm$upper, 3),
+         at_risk = sm$n.risk)
+}
+
+logrank_row <- function(lr) {
+  p <- 1 - pchisq(lr$chisq, df = 1)
+  tibble(Women_exits = lr$obs[1], Women_expected = round(lr$exp[1], 1),
+         Men_exits = lr$obs[2],   Men_expected = round(lr$exp[2], 1),
+         chi_square = round(lr$chisq, 2), df = 1,
+         p_value = ifelse(p < 0.0001, "< 0.0001", format(round(p, 3), nsmall = 3)))
+}
+```
+
+```{r km_all, fig.height = 5}
+km_plot(fit_all, lr_all, "Olympic career length by sex: all sports")
+```
+
+```{r tab_all}
+kable(km_table(fit_all), caption = "Share still competing t years after the first Games (Kaplan-Meier, 95% interval)")
+kable(logrank_row(lr_all), caption = "Log-rank test, women vs men: all sports")
+```
+
+**Reading.** After 4 years 43% of the women and 32% of the men are still competing; after 8 years 21% against 14%. Women leave
+less often than expected under $H_0$ (31,805 exits observed against 35,590 expected) and the test rejects equality of the
+curves, so women's Olympic careers last longer than men's.
+
+## Artistic gymnastics
+
+```{r fit_gym}
+fit_gym <- survfit(Surv(time_years, status) ~ Sex, data = groups[["Artistic gymnastics"]])
+lr_gym  <- survdiff(Surv(time_years, status) ~ Sex, data = groups[["Artistic gymnastics"]])
+```
+
+```{r km_gym, fig.height = 5}
+km_plot(fit_gym, lr_gym, "Olympic career length by sex: artistic gymnastics")
+```
+
+```{r tab_gym}
+kable(km_table(fit_gym), caption = "Share still competing t years after the first Games (Kaplan-Meier, 95% interval)")
+kable(logrank_row(lr_gym), caption = "Log-rank test, women vs men: artistic gymnastics")
+```
+
+**Reading.** In artistic gymnastics the curves are close (26% of both sexes still compete after 4 years) and the log-rank test does not
+reject equality (p = 0.17). There is no evidence of a difference between women and men. Women gymnasts have the same short careers
+as men; the difference in all sports is not present in this sport. The number of women still at risk after 12 years is small
+(see the `at_risk` column), so the intervals there are wide.
+
+## Artistic gymnastics: Latin America vs other countries
+
+`latam` (in `survival_athletes.csv`) is 1 when the country of the first Games is a Latin American NOC: ARG, BOL, BRA, CHI, COL,
+CRC, CUB, DOM, ECU, ESA, GUA, HAI, HON, MEX, NCA, PAN, PAR, PER, PUR, URU, VEN. The log-rank test is done separately for women
+and for men, with $H_0$: $S_{LA}(t) = S_{other}(t)$.
+
+```{r latam_fit}
+gym <- groups[["Artistic gymnastics"]] %>%
+  mutate(latam_group = factor(ifelse(latam == 1, "Latin America", "Other countries"),
+                              levels = c("Latin America", "Other countries")))
+
+lat <- lapply(c("Women", "Men"), function(sx) {
+  d <- filter(gym, Sex == sx)
+  list(sex = sx, d = d,
+       fit = survfit(Surv(time_years, status) ~ latam_group, data = d),
+       lr  = survdiff(Surv(time_years, status) ~ latam_group, data = d))
+})
+names(lat) <- c("Women", "Men")
+
+bind_rows(lapply(lat, function(x) {
+  p <- 1 - pchisq(x$lr$chisq, df = 1)
+  tibble(Sex = x$sex, Athletes_LA = x$lr$n[1], Athletes_other = x$lr$n[2],
+         Exits_LA = x$lr$obs[1], Expected_LA = round(x$lr$exp[1], 1),
+         Exits_other = x$lr$obs[2], Expected_other = round(x$lr$exp[2], 1),
+         chi_square = round(x$lr$chisq, 2), df = 1,
+         p_value = ifelse(p < 0.0001, "< 0.0001", format(round(p, 3), nsmall = 3)))
+})) %>% kable(caption = "Log-rank test, Latin America vs other countries, artistic gymnastics")
+```
+
+```{r latam_plot, fig.height = 5}
+cur <- bind_rows(lapply(lat, function(x) {
+  st <- rep(names(x$fit$strata), x$fit$strata)
+  cv <- tibble(region = sub("latam_group=", "", st), time = x$fit$time, surv = x$fit$surv)
+  bind_rows(tibble(region = unique(cv$region), time = 0, surv = 1), cv) %>% mutate(sex = x$sex)
+})) %>% mutate(sex = factor(sex, levels = c("Women", "Men")))
+
+ggplot(cur, aes(time, surv, color = region)) +
+  geom_step(linewidth = 1.2) + facet_wrap(~ sex) +
+  scale_color_manual(values = c("Latin America" = "#009F3D", "Other countries" = "#7B3FA0"), name = NULL) +
+  scale_x_continuous(breaks = seq(0, 40, 4)) + scale_y_continuous(labels = scales::percent) +
+  coord_cartesian(xlim = c(0, 24), ylim = c(0, 1)) +
+  labs(x = "Years since the first Games", y = "Share still competing",
+       title = "Artistic gymnastics: Latin America vs other countries") +
+  theme_minimal(base_size = 13) + theme(legend.position = "bottom")
+```
+
+```{r latam_tab}
+bind_rows(lapply(lat, function(x) {
+  sm <- summary(x$fit, times = c(4, 8, 12), extend = TRUE)
+  tibble(Sex = x$sex, Group = sub("latam_group=", "", as.character(sm$strata)), years = sm$time,
+         still_competing = round(sm$surv, 3), lower_95 = round(sm$lower, 3),
+         upper_95 = round(sm$upper, 3), at_risk = sm$n.risk)
+})) %>% kable(caption = "Share still competing t years after the first Games")
+```
+
+**Reading.** (Write after knitting: compare the p-value of each sex with 0.05.) The Latin American groups are small, so the
+intervals are wide and a non-significant test means that the sample cannot detect a difference, not that there is none.
+
+## Cox proportional hazards model
+
+The log-rank test compares two groups at a time. The Cox model compares sex and Latin America together, and adjusts for age at the first Games:
+
+$$
+h(t \mid x) = h_0(t)\,\exp\left(\beta_1\,\text{Women} + \beta_2\,\text{Latin America} + \beta_3\,\text{age at debut}/10 + \beta_4\,\text{Winter}\right).
+$$
+
+$h(t)$ is the hazard of leaving the Olympics at time $t$ (years since the first Games) and $h_0(t)$ the baseline hazard of the
+reference athlete (a man from another country, Summer Games). $e^{\beta}$ is the hazard ratio: above 1 means leaving sooner,
+below 1 means staying longer. For artistic gymnastics the Winter term is not included (all debuts are in the Summer Games). Athletes without age
+at debut (about 3%) are dropped. Times are multiples of 4 years, so there are many ties and R uses the Efron approximation.
+`medalist_ever` is not used as a covariate: it is only known at the end of the career, so it would favor those who stay.
+
+```{r cox_fit}
+cox_data <- function(d) {
+  d %>% filter(!is.na(age_debut)) %>%
+    mutate(Sex = factor(as.character(Sex), levels = c("Men", "Women")),
+           latam = factor(latam, levels = c(0, 1), labels = c("Other", "Latin America")),
+           age10 = age_debut / 10,
+           winter = factor(debut_season, levels = c("Summer", "Winter")))
+}
+d_all <- cox_data(groups[["All sports"]])
+d_gym <- cox_data(groups[["Artistic gymnastics"]])
+
+cox_all     <- coxph(Surv(time_years, status) ~ Sex + latam + age10 + winter, data = d_all)
+cox_gym     <- coxph(Surv(time_years, status) ~ Sex + latam + age10, data = d_gym)
+cox_gym_int <- coxph(Surv(time_years, status) ~ Sex * latam + age10, data = d_gym)
+
+hr_table <- function(fit) {
+  sm <- summary(fit)
+  tibble(term = rownames(sm$coefficients),
+         hazard_ratio = round(sm$conf.int[, "exp(coef)"], 3),
+         lower_95 = round(sm$conf.int[, "lower .95"], 3),
+         upper_95 = round(sm$conf.int[, "upper .95"], 3),
+         p_value = ifelse(sm$coefficients[, "Pr(>|z|)"] < 0.0001, "< 0.0001",
+                          format(round(sm$coefficients[, "Pr(>|z|)"], 3), nsmall = 3)))
+}
+```
+
+```{r cox_tables}
+kable(hr_table(cox_all), caption = "Cox model, all sports: hazard ratios of leaving the Olympics")
+kable(hr_table(cox_gym), caption = "Cox model, artistic gymnastics")
+kable(hr_table(cox_gym_int), caption = "Cox model, artistic gymnastics, with the Sex x Latin America interaction")
+```
+
+**Reading.** (Write after knitting.) A hazard ratio below 1 for Women means women leave at a lower rate than men at any time, with the other variables fixed. For the
+interaction model, a non-significant `SexWomen:latamLatin America` term means that the difference between women and men is similar in Latin America and elsewhere.
+
+### Check of the proportional hazards assumption
+
+The model assumes that each hazard ratio is constant over time. `cox.zph` tests it with the Schoenfeld residuals: a small p-value means that
+the ratio changes with time.
+
+```{r cox_zph}
+bind_rows(lapply(list("All sports" = cox_all, "Artistic gymnastics" = cox_gym), function(f) {
+  z <- cox.zph(f)$table
+  tibble(term = rownames(z), chi_square = round(z[, "chisq"], 2),
+         p_value = ifelse(z[, "p"] < 0.0001, "< 0.0001", format(round(z[, "p"], 3), nsmall = 3)))
+}), .id = "model") %>% kable(caption = "cox.zph test (the GLOBAL row is the test of the whole model)")
+```
+
+With about 147,000 athletes, the test finds small departures from proportionality; look at the size of the change
+in the plot below, not only at the p-value. If a term fails the test, the hazard ratio is an average over the career.
+
+```{r cox_zph_plot, fig.height = 5}
+par(mfrow = c(1, 2))
+plot(cox.zph(cox_all)[1], main = "All sports: Women", xlab = "Years since the first Games"); abline(h = coef(cox_all)[1], lty = 2)
+plot(cox.zph(cox_gym)[1], main = "Artistic gymnastics: Women", xlab = "Years since the first Games"); abline(h = coef(cox_gym)[1], lty = 2)
+par(mfrow = c(1, 1))
+```
+
+## Median career and notes
+
+```{r medians}
+bind_rows(
+  mutate(as_tibble(summary(fit_all)$table, rownames = "Sex"), group = "All sports"),
+  mutate(as_tibble(summary(fit_gym)$table, rownames = "Sex"), group = "Artistic gymnastics")) %>%
+  transmute(group, Sex = sub("Sex=", "", Sex), athletes = records, exits = events, median_years = median) %>%
+  kable(caption = "Median time until exit (years)")
+```
+
+* Time only takes values that are multiples of 4, so the median is 4 years in every group: more than half of the athletes
+  compete in a single Games. The comparison is better read from $\hat S(4)$, $\hat S(8)$ and the log-rank test.
+* Exit is inferred (eight years without returning), not observed, and athletes who debut after 2016 are censored. The log-rank test
+  assumes that censoring does not depend on sex.
+* The log-rank test compares the whole curve and gives the most weight where many athletes are still at risk (the first Games).
