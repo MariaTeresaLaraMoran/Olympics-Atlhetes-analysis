@@ -1,0 +1,9 @@
+Analysis of Deviance Table
+ Cox model: response is  Surv(time, status)
+ Model 1: ~ sex + debut_age + debut_season + debut_era + strata(debut_sport)
+ Model 2: ~ gold * sex + silver + bronze + debut_age + debut_season + debut_era + strata(debut_sport)
+   loglik  Chisq Df Pr(>|Chi|)    
+1 -948715                         
+2 -948364 702.99  4  < 2.2e-16 ***
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1

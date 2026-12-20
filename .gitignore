@@ -13,3 +13,18 @@
 
 # Olympedia page cache (re-created by R/01b_fix_medals_olympedia.R)
 data/raw/olympedia_cache/
+<<<<<<< Updated upstream
+=======
+
+# Generated results (re-created by the scripts and reports)
+outputs/*
+!outputs/.gitkeep
+
+# Knitted reports
+reports/*.html
+
+# Survival analysis data (re-created by R/01c_link_athlete_ids.R and R/02_make_tables.R)
+data/raw/athlete_events_2018_2024_fixed.csv
+data/raw/athlete_events_2018_2024_linked.csv
+data/processed/athlete_id_links.csv
+>>>>>>> Stashed changes
