@@ -238,8 +238,7 @@ bind_rows(lapply(lat, function(x) {
 })) %>% kable(caption = "Share still competing t years after the first Games")
 ```
 
-**Reading.** (Write after knitting: compare the p-value of each sex with 0.05.) The Latin American groups are small, so the
-intervals are wide and a non-significant test means that the sample cannot detect a difference, not that there is none.
+**Reading.** For women, careers in Latin America are longer than elsewhere (chi-square = 8.77, p = 0.003): 60 Latin American women left, against 72.9 expected if the two groups were the same. After 8 years 21% of the Latin American women are still competing against 8% of the women from other countries, and after 12 years 10% against 2%; the intervals at 8 and 12 years do not overlap. For men there is no evidence of a difference (chi-square = 0.34, p = 0.557; 81 exits against 83.9 expected). The Latin American groups are small (73 women and 89 men), so the intervals are wide and a non-significant test means that the sample cannot detect a difference, not that there is none. This compares curves; it does not say why the careers differ.
 
 ## Cox proportional hazards model
 
@@ -287,8 +286,7 @@ kable(hr_table(cox_gym), caption = "Cox model, artistic gymnastics")
 kable(hr_table(cox_gym_int), caption = "Cox model, artistic gymnastics, with the Sex x Latin America interaction")
 ```
 
-**Reading.** (Write after knitting.) A hazard ratio below 1 for Women means women leave at a lower rate than men at any time, with the other variables fixed. For the
-interaction model, a non-significant `SexWomen:latamLatin America` term means that the difference between women and men is similar in Latin America and elsewhere.
+**Reading.** A hazard ratio below 1 for Women means women leave at a lower rate than men at any time, with the other variables fixed. *All sports:* women have a lower hazard (HR 0.84), each 10 years of age at debut raises it (HR 1.19), Winter athletes leave less than Summer athletes (HR 0.84), and Latin America makes no difference (HR 0.995, p = 0.65). The proportional hazards test rejects for every term in this model (see below), because it has no strata by sport, so these are average effects; the sport-stratified Cox model in `R/05_survival_analysis.R` handles this. *Artistic gymnastics:* the proportional hazards assumption holds (global p = 0.53). Adjusted for age and Latin America, women leave at a higher rate than men (HR 1.32, 95% CI 1.22 to 1.43), although the raw log-rank test between the sexes was not significant (p = 0.173), so the sex effect should be read together with age at debut (HR 1.47 per 10 years). Latin America has a hazard ratio of 0.85 (95% CI 0.71 to 1.02, p = 0.075): the direction is fewer exits, but it is not significant at 5%. In the interaction model, a non-significant `SexWomen:latamLatin America` term (HR 0.78, p = 0.164) means that there is no evidence that the Latin America effect differs between women and men. The log-rank test is significant for women only, but the difference between significant and not significant is not itself significant.
 
 ### Check of the proportional hazards assumption
 
